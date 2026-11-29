@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '129';
+const APP_V = '130';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -690,6 +690,10 @@ function renderSettings() {
   $('gvGoal').textContent = T.goal ? `${fWs(T.goal)} ${wU()}` : 'Not set';
   $('gvStart').textContent = sw != null ? `${fWs(sw)} ${wU()}${S.startWeight == null ? ' (first weigh-in)' : ''}` : 'Not set';
   $('goalHint').textContent = MODE_HINT[mode()]; $('goalHint').hidden = !$('goalForm').hidden;
+  const ei = easeInfo(T);   // v130
+  $('gEaseBox').hidden = !ei || !$('goalForm').hidden;
+  if (ei) $('gEaseV').textContent = ei.left === 1 ? `Easing in: ${ei.cur} now, ${ei.to} from ${pbDate(ei.next)}.`
+    : `Easing in: ${ei.cur} now, ${EASE_STEP} kcal ${ei.up ? 'more' : 'less'} each week. Reaches ${ei.to} on ${pbDate(ei.end)}.`;
   $('youName').textContent = S.name || 'Add your name';
   $('youName').classList.toggle('muted', !S.name);
   $('avatar').textContent = (S.name || '?').trim().charAt(0).toUpperCase() || '?';
@@ -2552,6 +2556,7 @@ function applyMeta(data) {
   S.stamps.meta = data.updatedAt || 0;
   S.dirty = S.dirty.filter(k => k !== 'meta');
   if (histFix118()) { S.stamps.meta = Date.now(); markDirty('meta'); }   // v118: an older copy from another device gets the same repair
+  if (easeTick()) { noteTargets(); S.stamps.meta = Date.now(); markDirty('meta'); }   // v130: a step that came due while away
 }
 /* Merge one remote document: newer side wins. Returns true when local data changed. */
 function mergeRemote(kind, id, data) {
@@ -2867,6 +2872,46 @@ function baseT(d) {
   const e = h.find(x => d <= x.to);
   return e ? { ...T, calLo: e.lo, calHi: e.hi, protein: e.p } : T;
 }
+/* =================== v130: EASE INTO A NEW CALORIE RANGE ===================
+   Kan, 29 Nov 2026: "When I switch my calorie goal, low or high, will the app switch it instantaneously or slowly reel me in so my
+   body adapts?" A change from You -> Goal switched at once; only the real burn's suggestions came in 250 kcal steps. Now a manual
+   change bigger than one step can Ease in: the first 250 kcal step starts today, then one more each week until the new range.
+   Stored inside targets (synced; nothing new at the top level): ease = {lo, hi, next} (the range it's heading to and the date of
+   the next step). calLo/calHi are always the range in use today, so every screen (rings, Plan my day, check-in, history, free day,
+   pay-back, alerts) simply follows each step, and v115's history records every step. Any other target change ends the ease. */
+const EASE_STEP = 250, EASE_LAND = 1.2;   // a gap up to 300 kcal is closed in one step (no 20 kcal last step)
+const easeMid = (lo, hi) => (lo + hi) / 2;
+function easeNext(T, e) {
+  const gap = easeMid(e.lo, e.hi) - easeMid(T.calLo, T.calHi);
+  if (Math.abs(gap) <= EASE_STEP * EASE_LAND) return { lo: e.lo, hi: e.hi, done: true };
+  const d = Math.sign(gap) * EASE_STEP, lo = Math.max(1200, T.calLo + d);
+  return { lo, hi: Math.max(lo + 100, T.calHi + d), done: false };
+}
+/* every range from today until the new one: [{lo, hi, d}] (d = the day it starts) */
+function easePlan(T, lo, hi, from = todayIso()) {
+  const out = []; let c = { calLo: T.calLo, calHi: T.calHi }, d = from;
+  for (let i = 0; i < 30; i++) { const s = easeNext(c, { lo, hi }); out.push({ lo: s.lo, hi: s.hi, d }); if (s.done) break; c = { calLo: s.lo, calHi: s.hi }; d = shift(d, 7); }
+  return out;
+}
+const noEase = T => { const { ease, ...r } = T; return r; };
+/* takes any steps that are due (also several, after days away). Returns true when the range moved. */
+function easeTick() {
+  const T = S.targets, e = T && T.ease; if (!e) return false;
+  if (!(e.lo > 0 && e.hi >= e.lo) || !e.next) { delete T.ease; return true; }
+  const t = todayIso(); let ch = false;
+  for (let i = 0; i < 30 && T.ease && T.ease.next <= t; i++) {
+    const s = easeNext(T, T.ease); T.calLo = s.lo; T.calHi = s.hi; ch = true;
+    if (s.done) delete T.ease; else T.ease = { ...T.ease, next: shift(T.ease.next, 7) };
+  }
+  if (T.ease && T.calLo === T.ease.lo && T.calHi === T.ease.hi) { delete T.ease; ch = true; }
+  return ch;
+}
+/* the plan from today: steps still to come, and when it lands */
+function easeInfo(T = S.targets) {
+  const e = T.ease; if (!e) return null;
+  const rest = easePlan(T, e.lo, e.hi, e.next);
+  return { e, cur: `${kc(T.calLo)}–${kc(T.calHi)}`, to: `${kc(e.lo)}–${kc(e.hi)}`, next: e.next, end: rest[rest.length - 1].d, left: rest.length, up: e.lo > T.calLo, nextR: rest[0] };
+}
 /* the targets for one day (v107: free day first, then any pay-back on top) */
 function dayT(d) { return pbApply(d, freeT(d)); }
 function freeT(d) {
@@ -2953,8 +2998,10 @@ function renderRngNote() {
   const el = $('rngNote'); if (!el) return;
   const t = todayIso(), T = dayT(day), B = baseT(day), rng = `${kc(B.calLo)}–${kc(B.calHi)}`, rT = S.targets.rng;
   let txt = '';
+  const ei = day === t && easeInfo();   // v130
   if (day === t && T.pbDay) txt = T.pbDay.p.stop === shift(t, 1) ? `Your usual range, ${rng}, is back tomorrow.`
     : `Your usual range is ${rng}. Today is ${kc(T.pbDay.eff)} lower while you pay back ${DAY_NAME(T.pbDay.p.d)}.`;
+  else if (ei) txt = ei.left === 1 ? `Easing in: ${ei.to} from ${pbDate(ei.next)}.` : `Easing in: next step ${pbDate(ei.next)} (${kc(ei.nextR.lo)}–${kc(ei.nextR.hi)}), reaching ${ei.to} on ${pbDate(ei.end)}.`;
   else if (day === t && rT?.since && rT.since >= shift(t, -(RNG_NOTE_DAYS - 1)) && S.targets.hist?.length) {
     const h = S.targets.hist[S.targets.hist.length - 1], was = `${kc(h.lo)}–${kc(h.hi)}`;
     if (h.lo !== rT.lo || h.hi !== rT.hi) txt = `Your range changed ${rT.since === t ? 'today' : `on ${parseIso(rT.since).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`}: ${was} → ${kc(rT.lo)}–${kc(rT.hi)}.`;
@@ -3185,7 +3232,7 @@ function renderBurn() {
   if ($('viewTrends').classList.contains('anim') || chartAnim) { const n = $('burnNum'); n._v = 0; animateNum(n, r50(e.burn), undefined, 800); }
   if ($('useBurn')) $('useBurn').onclick = () => {
     const old = { ...S.targets };
-    S.targets = { ...S.targets, calLo: st.lo, calHi: st.hi, adjWk: weekStart(todayIso()) }; touchMeta(); renderAll();   // v89: counts as this week's change
+    S.targets = noEase({ ...S.targets, calLo: st.lo, calHi: st.hi, adjWk: weekStart(todayIso()) }); touchMeta(); renderAll();   // v89: counts as this week's change (v130: ends any ease)
     toast('Target updated', { label: 'Undo', fn: () => { S.targets = old; touchMeta(); renderAll(); } });
   };
 }
@@ -4010,12 +4057,12 @@ const GUIDE = [
       '<b>Notifications</b>: a lunch or dinner check only when that meal isn\'t logged yet, a last call before your latest meal, and a weigh-in reminder.',
       'Colours, Light or Dark, lb or kg, your saved foods, and a backup file.')}
     ${gTip('Notifications need Cut Log on your Home Screen and Cloud sync sign-in. They\'re set separately on each phone.')}
-    ${gMore('Your age, height and sex are only used to suggest targets. They\'re never saved.')}`, 'i-you', 'Goal, meal times, notifications'],
+    ${gMore('Age, height and sex only suggest targets. Never saved.', 'Big calorie change? <b>Ease in</b>: 250 kcal a week.')}`, 'i-you', 'Goal, meal times, notifications'],
   ['What to expect', `${gStep('<b>First week:</b> your weight will bounce around. That\'s water, not fat. Keep logging and weighing.',
       '<b>After about a week:</b> your weekly rate and goal date show up on Trends.',
       '<b>After about 4 weeks:</b> your real burn is ready and can fine-tune your targets.')}
     ${gTip('A day over your range is fine. The weekly trend decides your progress.')}
-    ${gMore('Hand portions, plate sizes and dishes are estimates. Being consistent matters more than being exact, because your real burn adjusts to how you log.',
+    ${gMore('Hand portions, plate sizes and dishes are estimates. Consistency matters more than precision: your real burn adjusts to how you log.',
       'A steady cut is about 0.5–1% of your body weight a week. Hitting your protein target most days helps keep muscle while you lose fat.',
       '<b>Reaching your goal:</b> the first morning the scale shows it, you get a cheer. It counts once your 7-day average gets there. Then Today asks <b>What’s next?</b>: keep going, maintain or build.')}`, 'i-medal', 'The first week, month and beyond'],
 ];
@@ -5534,7 +5581,7 @@ function renderCheckin() {
   if ($('ciShare')) $('ciShare').onclick = () => { haptic(); openRecap('week'); };   // v98
   if ($('ciUse')) $('ciUse').onclick = () => {
     const old = { ...S.targets };
-    S.targets = { ...S.targets, calLo: sug.lo, calHi: sug.hi, adjWk: weekStart(todayIso()) }; touchMeta(); renderAll(); renderTrends(); haptic();
+    S.targets = noEase({ ...S.targets, calLo: sug.lo, calHi: sug.hi, adjWk: weekStart(todayIso()) }); touchMeta(); renderAll(); renderTrends(); haptic();
     toast('Targets updated', { label: 'Undo', fn: () => { S.targets = old; touchMeta(); renderAll(); if (tab === 'trends') renderTrends(); } });
   };
 }
@@ -5913,6 +5960,7 @@ const adjStepOf = (T, dir) => { const lo = Math.max(1200, T.calLo + dir * BURN_S
 /* what the pop-up would say right now, or null */
 function adjOffer() {
   const T = S.targets, m = mode(), t = todayIso();
+  if (T.ease) return null;   // v130: easing into a range you chose; the pop-up waits until it's done
   const sug = goalSuggestion(m);
   if (sug && sug.src === 'burn') {
     const st = burnStep(sug.lo, sug.hi, T);
@@ -5963,7 +6011,7 @@ function adjClose(answer) {
   b.classList.remove('in'); setTimeout(() => { b.hidden = true; }, 320);
   if (answer && o && o.lo) {
     const old = { ...S.targets, adjWk: wk };
-    S.targets = { ...S.targets, calLo: o.lo, calHi: o.hi, adjWk: wk }; touchMeta(); renderAll(); if (tab === 'trends') renderTrends();
+    S.targets = noEase({ ...S.targets, calLo: o.lo, calHi: o.hi, adjWk: wk }); touchMeta(); renderAll(); if (tab === 'trends') renderTrends();
     toast('Target updated', { label: 'Undo', fn: () => { S.targets = old; touchMeta(); renderAll(); if (tab === 'trends') renderTrends(); } });
   } else { S.targets = { ...S.targets, adjWk: wk }; touchMeta(); }
 }
@@ -5974,6 +6022,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 130, d: '2026-11-29', items: ['Changing your calories in You → Goal by more than about 250 kcal now lets you pick Switch today or Ease in. Ease in moves 250 kcal a week until you reach the new range, so hunger and energy can adjust. Today and You → Goal show the next step, and you can switch straight there or stay where you are at any time.'] },
   { v: 129, d: '2026-11-27', items: ['Your real burn is shorter: tap ⓘ for how it\'s worked out and which dates it counts (always the last 4 weeks, on every Trends tab). If your last 2 weeks are noticeably faster or slower than the full 4, it says Medium confidence and suggests waiting a week before changing your target, and the calorie pop-up waits too.'] },
   { v: 128, d: '2026-11-23', items: ['Change ingredients now lets you take a food out or add one: swipe an ingredient left to remove it (Undo puts it back), or tap + Add ingredient to pick another food. It works on a meal in Plan my day (also from its ⓘ), when copying a meal to another day, and on How much?. Only that copy changes; your saved meal stays the same.'] },
   { v: 127, d: '2026-11-23', items: ['Group foods into one meal: on Today, tap Group next to a meal, pick the foods, give it a name, and it becomes one line with its ingredients under the ⓘ. Save it to My meals if you like, or keep it just for that day. Ungroup puts the foods back.',
@@ -6151,13 +6200,39 @@ $('pNameSave').onclick = () => {
   toast(S.name ? `Nice to meet you, ${S.name}` : 'Name cleared');
 };
 $('pName').addEventListener('keydown', e => { if (e.key === 'Enter') $('pNameSave').click(); });
-function goalChgReset() { const gc = $('gChg'); if (!gc) return; gc.hidden = true; delete gc.dataset.ok; $('goalSave').textContent = 'Save'; }
+function goalChgReset() { const gc = $('gChg'); if (!gc) return; gc.hidden = true; delete gc.dataset.ok; $('goalSave').textContent = 'Save'; $('gEase').hidden = true; }
+/* v130: the change, and (when it's more than one 250 kcal step) Switch today / Ease in */
+function goalChgShow(lo, hi) {
+  const T0 = S.targets, gc = $('gChg'), d = Math.round(((lo + hi) - (T0.calLo + T0.calHi)) / 2), plan = easePlan(T0, lo, hi), canEase = plan.length > 1;
+  const ez = canEase && $('gEase').dataset.e === 'ease', dt = d === 0 ? 'the same on average' : `${kc(Math.abs(d))} kcal ${d > 0 ? 'more' : 'less'} a day`;
+  const yes = d < 0 ? 'Yes, eat less' : d > 0 ? 'Yes, eat more' : 'Yes, save';
+  gc.textContent = `Your calories change from ${kc(T0.calLo)}–${kc(T0.calHi)} to ${kc(lo)}–${kc(hi)}: ${dt}, ${ez ? `in ${plan.length} weekly steps` : 'from today'}. Tap ${yes} to confirm.`;
+  $('goalSave').textContent = yes; $('gEase').hidden = !canEase;
+  if (canEase) {
+    [...$('gEaseSeg').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.e === (ez ? 'ease' : 'now')));
+    const end = plan[plan.length - 1];
+    $('gEaseHint').textContent = ez ? `${kc(plan[0].lo)}–${kc(plan[0].hi)} from today, then ${EASE_STEP} kcal ${d > 0 ? 'more' : 'less'} each week until ${kc(lo)}–${kc(hi)} on ${pbDate(end.d)}. Easier on hunger and energy.`
+      : `The full change starts today. Ease in moves ${EASE_STEP} kcal a week instead (${plan.length} steps).`;
+  }
+}
+$('gEaseSeg').onclick = e => {
+  const b = e.target.closest('[data-e]'); if (!b) return;
+  $('gEase').dataset.e = b.dataset.e; haptic(); goalChgShow(+$('tLo').value, +$('tHi').value);
+};
 function openGoalEdit(open) {
-  delete $('pMode').dataset.pending; goalChgReset();
+  delete $('pMode').dataset.pending; goalChgReset(); $('gEase').dataset.e = 'now';
   toggleEdit('goalView', 'goalForm', open); $('goalEdit').hidden = open;
   renderSettings(); if (open) renderGoalSuggest();
 }
 $('goalEdit').onclick = () => openGoalEdit(true);
+/* v130: finish an ease now, or keep the range you're on */
+function easeEnd(now) {
+  const old = { ...S.targets }, e = old.ease; if (!e) return;
+  S.targets = noEase({ ...S.targets, ...(now ? { calLo: e.lo, calHi: e.hi } : {}) }); touchMeta(); renderAll(); haptic();
+  toast(now ? `Now ${kc(e.lo)}–${kc(e.hi)}` : 'Staying at this range', { label: 'Undo', fn: () => { S.targets = old; touchMeta(); renderAll(); } });
+}
+$('gEaseNow').onclick = () => easeEnd(true);
+$('gEaseStop').onclick = () => easeEnd(false);
 $('goalCancel').onclick = () => openGoalEdit(false);
 $('pUnits').onclick = e => {
   const b = e.target.closest('[data-v]'); if (!b || b.dataset.v === (S.units || 'imperial')) return;
@@ -6640,16 +6715,17 @@ $('tForm').onsubmit = e => {
   /* v118: a new calorie range shows the change before it's saved (Kan lowered 2,350–2,650 to 2,100–2,400 thinking he was raising it) */
   const T0 = S.targets, key = `${lo}-${hi}`, gc = $('gChg');
   if ((lo !== T0.calLo || hi !== T0.calHi) && gc.dataset.ok !== key) {
-    const d = Math.round(((lo + hi) - (T0.calLo + T0.calHi)) / 2), dt = d === 0 ? 'the same on average' : `${kc(Math.abs(d))} kcal ${d > 0 ? 'more' : 'less'} a day`;
-    gc.textContent = `Your calories change from ${kc(T0.calLo)}–${kc(T0.calHi)} to ${kc(lo)}–${kc(hi)}: ${dt}, from today. Tap ${d < 0 ? 'Yes, eat less' : d > 0 ? 'Yes, eat more' : 'Yes, save'} to confirm.`;
-    gc.hidden = false; gc.dataset.ok = key; $('goalSave').textContent = d < 0 ? 'Yes, eat less' : d > 0 ? 'Yes, eat more' : 'Yes, save'; haptic(); replay(gc, 'fade-in'); return;
+    goalChgShow(lo, hi); gc.hidden = false; gc.dataset.ok = key; haptic(); replay(gc, 'fade-in'); return;
   }
   const newMode = $('pMode').dataset.pending || mode(), changed = newMode !== mode();
   if (changed && freeCfg()) { const t = todayIso(), f = freeKeepPast(t); S.targets = { ...S.targets, free: { ...f, from: freeStart(f, t) } }; }   // v99
-  S.targets = { ...S.targets, calLo: lo, calHi: hi, protein: pr, goal: g, mode: newMode };
+  /* v130: Ease in takes the first step today; anything else (or the same range) ends an ease in progress */
+  const same = lo === T0.calLo && hi === T0.calHi, plan = !same && $('gEase').dataset.e === 'ease' ? easePlan(T0, lo, hi) : [], ez = plan.length > 1;
+  if (!(same && T0.ease)) S.targets = noEase(S.targets);
+  S.targets = { ...S.targets, calLo: ez ? plan[0].lo : lo, calHi: ez ? plan[0].hi : hi, protein: pr, goal: g, mode: newMode, ...(ez ? { ease: { lo, hi, next: plan[1].d } } : {}) };
   S.startWeight = sw ? rW(fromW(+sw)) : null;
   document.activeElement?.blur?.(); openGoalEdit(false); touchMeta(); renderAll(); haptic();
-  toast(changed ? `Goal set to ${MODES[newMode]}` : 'Goal and targets saved');
+  toast(changed ? `Goal set to ${MODES[newMode]}` : ez ? `Easing in: ${kc(plan[0].lo)}–${kc(plan[0].hi)} today` : 'Goal and targets saved');
 };
 /* Saved foods open in a panel with a search box, instead of filling the You tab */
 const foodRow = f => `<button class="food-row" data-food="${esc(f.id)}"><span>${esc(f.name)}<small>${esc([f.brand, perLine(f)].filter(Boolean).join(' · '))}</small></span>${nsBadge(f)}${icon('i-chev-r')}</button>`;
@@ -6722,7 +6798,7 @@ $('importIn').onchange = async () => {
 let lastToday = todayIso();
 function checkNewDay() {
   const t = todayIso();
-  if (t !== lastToday) { if (day === lastToday) day = t; lastToday = t; renderAll(); }
+  if (t !== lastToday) { if (day === lastToday) day = t; lastToday = t; if (easeTick()) touchMeta(); renderAll(); }   // v130: this week's step
 }
 setInterval(checkNewDay, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkNewDay(); renderAll(); if (Sync.user) flush(); setTimeout(() => safe(adjCheck), 1200); } });
@@ -6730,6 +6806,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { ch
 /* app feel: no pinch zoom (iOS ignores the viewport setting) */
 ['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
 
+if (S.onboarded && easeTick()) touchMeta();   // v130: steps due since the app was last open
 renderAll();
 if (S.onboarded) { const md = loadDraft(); if (autoResume(md)) { markDraft('resumed', true); setTimeout(() => safe(() => resumeDraft(md.d, true)), 300); } }
 if (!S.msInit && S.onboarded) { S.msInit = true; checkMilestones(true); }

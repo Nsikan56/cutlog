@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '130';
+const APP_V = '131';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -515,7 +515,7 @@ function renderTotals() {
   else if (T.pbDay) { st.className = 'status hi'; st.textContent = `${(cal - T.calHi).toLocaleString()} kcal over ${day === todayIso() ? 'today’s' : 'that day’s'} lower range. It’s added to what you’re paying back.`; }   // v109
   else { st.className = 'status hi'; st.textContent = `${(cal - T.calHi).toLocaleString()} kcal over your range. One day like this is fine; the weekly trend decides.`; }
   safe(renderRngNote);
-  safe(renderFits); safe(renderFreeLine); safe(renderPbLine); safe(renderWeek); safe(renderCiBanner); safe(renderNextBanner); safe(renderRcBanner); safe(renderNudge); safe(renderNut); safe(renderGuideBanner); safe(renderEstBanner); safe(renderPlanBtn);
+  safe(renderFits); safe(renderFreeLine); safe(renderPbLine); safe(renderWeek); safe(renderCiBanner); safe(renderNextBanner); safe(renderRcBanner); safe(renderNudge); safe(renderNut); safe(renderGuideBanner); safe(renderDtAsk); safe(renderEstBanner); safe(renderPlanBtn);
 }
 let shownRows = { day: null, ids: new Set() };
 function renderRows() {
@@ -713,6 +713,7 @@ function renderSettings() {
       : 'Plan my day plans your meals around these. In the hour before your latest meal, it keeps what\'s left light so it doesn\'t affect your sleep.'; }
   safe(renderAlerts); alertsKick();   // v91
   safe(renderFreeCard);   // v99
+  safe(renderDietCard);   // v131
   $('foodCount').textContent = S.foods.length ? `${S.foods.length}` : '';
   renderHeader();
   const nf = S.foods.length;
@@ -1211,7 +1212,7 @@ function openAmount(f, preset, opts = {}) {
   let adds = canAdd ? cleanAdds(f, preset?.adds) : [];
   if (opts.slot) slot = opts.slot;
   openSheet(editing ? 'Edit entry' : 'How much?', `
-    <div class="food-head" id="aFood" data-id="${esc(f.id)}"><button type="button" class="pin" id="aPin" aria-pressed="${isPinned(f.cookOf || f.id)}" aria-label="Pin this food">★</button><strong>${esc(f.name)}</strong><span>${esc([f.brand, perLine(f)].filter(Boolean).join(' · '))}</span><span class="ns-row" id="aNs">${nsBadge(f, true)}</span></div>
+    <div class="food-head" id="aFood" data-id="${esc(f.id)}"><button type="button" class="pin" id="aPin" aria-pressed="${isPinned(f.cookOf || f.id)}" aria-label="Pin this food">★</button><strong>${esc(f.name)}</strong><span>${esc([f.brand, perLine(f)].filter(Boolean).join(' · '))}</span><span class="ns-row" id="aNs">${nsBadge(f, true)}</span></div>${avoidHtml(f)}
     ${twin ? `<div class="seg2 st" id="aState" role="group" aria-label="Weighed raw or cooked">${[base, twin].sort((a, b) => stateOf(a) === 'cooked' ? 1 : stateOf(b) === 'cooked' ? -1 : 0).map(x => `<button type="button" data-st="${esc(x.name)}" aria-pressed="${x.name === base.name}">${stateOf(x) === 'dry' ? 'Dry weight' : stateOf(x) === 'raw' ? 'Raw weight' : 'Cooked'}</button>`).join('')}</div>
     <p class="st-hint">Pick how it was when you measured it. Cooking changes the weight, so the numbers differ.${f.cookOf || pkgPair(f) ? ' Cooked is worked out from the package.' : ''}</p>` : ''}
     <div class="stepper">
@@ -1286,7 +1287,7 @@ function openAmount(f, preset, opts = {}) {
     }
     upd();
   };
-  upd(); enrichFood(f); recheckServing(f, editing);
+  upd(); enrichFood(f); recheckServing(f, editing); dietFill(f);   // v131
   $('aPin').onclick = () => { const on = togglePin(f); $('aPin').setAttribute('aria-pressed', on); toast(on ? 'Pinned. It sits at the top of search.' : 'Unpinned'); };
   if ($('aUsual')) $('aUsual').onclick = e => {      // v66: one tap for an amount you usually have
     const b = e.target.closest('[data-q]'); if (!b) return;
@@ -1423,7 +1424,7 @@ function offToFood(p, code) {
   const sq = parseFloat(p.serving_quantity);
   if (sq > 0) { f.servingG = sq; f.servingLabel = p.serving_size || sq + ' g'; }
   if (f.kcal100 == null && n['energy-kcal_serving'] != null) { f.kcalServ = +n['energy-kcal_serving']; f.proServ = +(n['proteins_serving'] || 0); }
-  offExtras(f, p);
+  offExtras(f, p); offDiet(f, p);   // v131
   fixServingSwap(f, n, sq);
   if (f.kcal100 > 900) {          // impossible (pure oil is about 884): a label rounded up on a tiny serving, e.g. 5 kcal on 0.5 g = 1,000
     if (sq > 0 && f.kcalServ == null) { f.kcalServ = f.kcal100 * sq / 100; f.proServ = (f.pro100 || 0) * sq / 100; }
@@ -1497,7 +1498,7 @@ async function regrade(f) {
   } catch (e) { enrichTried.delete(f.id); }
 }
 function regradeAll() { S.foods.filter(f => f.source === 'label' && f.barcode && f.nutri === undefined).slice(0, 12).forEach(f => regrade(f)); }
-const OFF_FIELDS = 'product_name,product_name_en,product_name_fr,brands,nutriments,serving_quantity,serving_size,nutriscore_grade,serving_quantity_unit,categories_tags';
+const OFF_FIELDS = 'product_name,product_name_en,product_name_fr,brands,nutriments,serving_quantity,serving_size,nutriscore_grade,serving_quantity_unit,categories_tags,allergens_tags,traces_tags,ingredients_analysis_tags,labels_tags';   // v131: allergens and labels
 /* Foods scanned before v41 have no fibre or grade. The first time one is opened, ask Open Food Facts once and add only
    those two things; calories and protein are never touched (they may have been fixed by hand). */
 const enrichTried = new Set();
@@ -1854,7 +1855,7 @@ function ppBadge(f) {
   return `<span class="pp${v >= 8 ? ' hi' : ''}" title="grams of protein per 100 kcal">${v >= 10 ? Math.round(v) : r1(v)}g protein / 100 kcal</span>`;
 }
 function listHtml(items) {
-  return items.map((it, i) => `<button class="item" data-i="${i}"><span class="nm">${isPinned(it.f.cookOf || it.f.id) ? '<i class="pin-dot" aria-label="Pinned">★</i>' : ''}${esc(it.f.name)}${it.f.brand ? `<small>${esc(it.f.brand)}</small>` : ''}${ppBadge(it.f)}</span>
+  return items.map((it, i) => `<button class="item" data-i="${i}"><span class="nm">${isPinned(it.f.cookOf || it.f.id) ? '<i class="pin-dot" aria-label="Pinned">★</i>' : ''}${esc(it.f.name)}${it.f.brand ? `<small>${esc(it.f.brand)}</small>` : ''}${ppBadge(it.f)}${avBadge(it.f)}</span>
     ${nsBadge(it.f)}<span class="meta">${esc(it.meta || (it.f.kcal100 != null ? Math.round(it.f.kcal100) + ' kcal/100g' : Math.round(it.f.kcalServ) + ' kcal/serv'))}</span></button>`).join('');
 }
 function openSearch() {
@@ -1900,7 +1901,7 @@ function openSearch() {
     holdSheetHeight();
     $('results').innerHTML = '<div class="loading"><div class="spinner"></div>Searching Open Food Facts…</div>';
     try {
-      const url = `${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&fields=code,product_name,brands,nutriments,serving_quantity,serving_size,nutriscore_grade,serving_quantity_unit,categories_tags`;
+      const url = `${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&fields=code,product_name,brands,nutriments,serving_quantity,serving_size,nutriscore_grade,serving_quantity_unit,categories_tags,allergens_tags,traces_tags,ingredients_analysis_tags,labels_tags`;
       const j = await (await fetch(url)).json();
       items = (j.products || []).map(p => offToFood(p, p.code)).filter(Boolean).map(f => ({ f }));
       $('results').innerHTML = items.length ? listHtml(items) : '<p class="empty">Nothing found online. Try fewer words or a brand name.</p>';
@@ -3602,13 +3603,17 @@ function showOnboarding(step = 1) {
         <label>Goal weight (${OB.units === 'metric' ? 'kg' : 'lb'})<input id="obG" type="number" inputmode="decimal" step="0.1" value="${c.goalShown}"></label>
       </div>
       <p class="hint">${OB.goal === 'lose' ? `This aims for about ${OB.units === 'metric' ? '0.5–0.7 kg' : '1–1.5 lb'} a week. ` : OB.goal === 'gain' ? `This aims for a slow, lean gain of about ${OB.units === 'metric' ? '0.25 kg' : '0.5 lb'} a week. ` : ''}After about 4 weeks of logging and weighing in, the "Your real burn" card on Trends works out your actual burn from your own data and can fine-tune these.</p>
+      <div class="ob-diet" id="obDiet"><button type="button" class="linkbtn" id="obDietBtn"${OB.dietOpen ? ' hidden' : ''}>Any foods you avoid? Add allergies or a diet</button><div id="obDietBox"${OB.dietOpen ? '' : ' hidden'}>${dtPickerHtml(OB.diet ||= { avoid: [], own: [] })}</div></div>
       <p class="err" id="obErr" hidden></p>
       <div class="ob-actions"><button class="btn" id="obDone">Start logging</button><button class="btn ghost" id="obBack">Back</button></div>`;
     $('obBack').onclick = () => showOnboarding(2);
+    dtWire($('obDietBox'), OB.diet);   // v131: foods you avoid, optional (Today asks later if skipped)
+    $('obDietBtn').onclick = () => { haptic(); OB.dietOpen = true; $('obDietBtn').hidden = true; $('obDietBox').hidden = false; replay($('obDietBox'), 'fade-in'); };
     $('obDone').onclick = () => {
       const lo = +$('obLo').value, hi = +$('obHi').value, pr = +$('obPro').value, g = OB.units === 'metric' ? Math.round(+$('obG').value / KG * 100) / 100 : r1(+$('obG').value);
       if (!(lo > 0 && hi >= lo && pr > 0 && g > 0)) { $('obErr').textContent = 'Check the numbers: the low calories must be below the high.'; $('obErr').hidden = false; return; }
       S.targets = { calLo: lo, calHi: hi, protein: pr, goal: g, mode: OB.goal };
+      if (OB.diet?.touched) S.targets.diet = dtClean(OB.diet);   // v131
       S.units = OB.units || 'imperial';
       const guessed = estUsed();
       S.name = (OB.name || '').slice(0, 30); S.startWeight = guessed ? null : rW(OB.calc.lbNow); S.scale = OB.scale || 'daily';
@@ -4008,7 +4013,8 @@ const GUIDE = [
       'A planned meal that\'s past its time shows as <b>Late</b> until you log it or skip it.',
       'Logged something by mistake? Logged meals list their foods: tap a food\'s × to take it back out.',
       'Ate something else? It offers to re-plan the rest of the day.',
-      'Eating at different times today? Switch the day to <b>Off day</b> at the top (once off-day times are set up).')}`, 'i-plan', 'Meals planned to hit your targets'],
+      'Eating at different times today? Switch the day to <b>Off day</b> at the top (once off-day times are set up).',
+      'It learns from your <b>×</b>: a food you take out is paired less with that meal next time.')}`, 'i-plan', 'Meals planned to hit your targets'],
   ['Saved meals', `<p class="g-lead">Build a meal once, then log it with one tap.</p>
     ${gStep('Tap <b>My meals</b>, then <b>Build a new meal</b>.',
       'Add the ingredients, and how many servings it makes.',
@@ -4057,7 +4063,8 @@ const GUIDE = [
       '<b>Notifications</b>: a lunch or dinner check only when that meal isn\'t logged yet, a last call before your latest meal, and a weigh-in reminder.',
       'Colours, Light or Dark, lb or kg, your saved foods, and a backup file.')}
     ${gTip('Notifications need Cut Log on your Home Screen and Cloud sync sign-in. They\'re set separately on each phone.')}
-    ${gMore('Age, height and sex only suggest targets. Never saved.', 'Big calorie change? <b>Ease in</b>: 250 kcal a week.')}`, 'i-you', 'Goal, meal times, notifications'],
+    ${gMore('Age, height and sex only suggest targets. Never saved.', 'Big calorie change? <b>Ease in</b>: 250 kcal a week.',
+      '<b>Foods you avoid</b>: allergies or a diet. Ideas and plans work around them, with warnings.')}`, 'i-you', 'Goal, meal times, notifications'],
   ['What to expect', `${gStep('<b>First week:</b> your weight will bounce around. That\'s water, not fat. Keep logging and weighing.',
       '<b>After about a week:</b> your weekly rate and goal date show up on Trends.',
       '<b>After about 4 weeks:</b> your real burn is ready and can fine-tune your targets.')}
@@ -4885,7 +4892,7 @@ function fitsNew() {
     const u = f.piece ? 'piece' : f.cup ? 'cup' : 'g', q = u === 'g' ? 100 : 1, v = calc(f, q, u);
     if (v.kcal >= 60 && v.kcal <= 600) out.push({ f, qty: q, unit: u });
   });
-  return out.map(x => { const v = calc(x.f, x.qty, x.unit); return { ...x, kcal: v.kcal, pro: v.pro, isNew: true }; });
+  return out.filter(x => !clashes(x.f)).map(x => { const v = calc(x.f, x.qty, x.unit); return { ...x, kcal: v.kcal, pro: v.pro, isNew: true }; });   // v131: no new idea with something you avoid
 }
 function pickFits(left, proLeft = 0) {
   const own = fitsCandidates().filter(x => x.kcal <= left), ownIds = new Set(own.map(x => x.f.id)), st = flLoad();
@@ -4898,7 +4905,7 @@ function pickFits(left, proLeft = 0) {
     const base = (0.45 * dens + 0.35 * got + 0.2 * size) * (late && x.kcal > 350 ? 0.5 : 1);
     const o = flStat(st, x.f.id), fam = x.isNew ? 0 : Math.min(freq[x.f.id] || 0, 8) * 0.25;
     const a = 1 + o.t + 3 * o.l + fam, b = (x.isNew ? 1.5 : 1) + Math.max(0, o.s - o.t - o.l) * 0.6;
-    return base * (0.4 + (FITS.explore ? betaS(a, b) : a / (a + b)));
+    return base * (0.4 + (FITS.explore ? betaS(a, b) : a / (a + b))) * (clashes(x.f) ? 0.3 : 1);   // v131: your own food with something you avoid steps back
   };
   const scored = list => list.map(x => ({ x, v: score(x) })).sort((p, q) => q.v - p.v);
   if (!FITS.explore) {          // the old fixed order (tests): most protein per calorie first, your own foods only
@@ -4949,7 +4956,7 @@ function renderFits() {
   const moreSub = mi && `${mi.count} that fit`;
   /* v68: one swipeable row, full names, with More ideas as its last tile (was two cut-off tiles plus a separate button) */
   el.innerHTML = `<span class="fits-k">Fits the ${kc(left)} kcal${proLeft ? ` and ${proLeft}g protein` : ''} left</span>`
-    + `<div class="fits-row" id="fitsRow">${fitPicks.map((x, i) => `<button class="fit" data-fit="${i}"${x.isNew ? ' data-new="1"' : ''}><b>${x.isNew ? '<i class="fit-new">New</i>' : ''}${esc(x.f.name)}</b><small>${Math.round(x.kcal)} kcal · ${fmtG(x.pro)}g</small></button>`).join('')}`
+    + `<div class="fits-row" id="fitsRow">${fitPicks.map((x, i) => `<button class="fit" data-fit="${i}"${x.isNew ? ' data-new="1"' : ''}><b>${x.isNew ? '<i class="fit-new">New</i>' : ''}${clashes(x.f) ? `<i class="fit-av" title="${esc(clashTxt(clashes(x.f)))}, which you avoid">⚠</i>` : ''}${esc(x.f.name)}</b><small>${Math.round(x.kcal)} kcal · ${fmtG(x.pro)}g</small></button>`).join('')}`
     + (more ? `<button class="fit fit-more" id="fitsMore" type="button"><b>More ideas${CHEV_R}</b><small>${esc(moreSub)}</small></button>` : '') + '</div>';
   const row = $('fitsRow'), fade = () => row.classList.toggle('more', row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
   row.addEventListener('scroll', fade, { passive: true }); requestAnimationFrame(fade);
@@ -4981,7 +4988,8 @@ const ideaWhat = f => f.what || (ideaFoods().find(x => x.id === f.id) || {}).wha
 function moreIdeas(left) {
   const late = lateNow(), light = f => f.source === 'idea' ? f.snack : f.kcalServ <= 350;   // home ideas are tagged; chain items by size
   const rank = list => list.filter(f => f.kcalServ <= left && f.proServ >= IDEA_MIN_PRO && f.proServ / f.kcalServ * 100 >= IDEA_MIN_DENS)
-    .sort((a, b) => (late ? light(b) - light(a) : 0) || b.proServ / b.kcalServ - a.proServ / a.kcalServ || b.proServ - a.proServ);
+    .sort((a, b) => (late ? light(b) - light(a) : 0) || b.proServ / b.kcalServ - a.proServ / a.kcalServ || b.proServ - a.proServ)
+    .map((f, i) => [f, i, !!clashes(f)]).sort((a, b) => a[2] - b[2] || a[1] - b[1]).map(x => x[0]);   // v131: what clashes with foods you avoid goes last (with a warning)
   const home = rank(ideaFoods()), out = rank(CHAIN_FOODS);
   return { home, out, late, count: home.length + out.length };
 }
@@ -5002,7 +5010,7 @@ function renderMoreIdeas() {
   const proLeft = Math.max(0, Math.round(T.protein - es.reduce((s, e) => s + e.pro, 0)));
   const m = moreIdeas(left), chains = Object.keys(CHAIN_INFO);
   if (MI.chain !== 'all' && !chains.includes(MI.chain)) MI.chain = 'all';
-  const row = (f, sub) => `<button class="item" data-mi="${esc(f.id)}"><span class="nm">${esc(f.item || f.name)}<small>${esc(sub)}</small>${ppBadge(f)}</span><span class="meta">${kc(f.kcalServ)} kcal · ${fmtG(f.proServ)}g</span></button>`;
+  const row = (f, sub) => `<button class="item" data-mi="${esc(f.id)}"><span class="nm">${esc(f.item || f.name)}<small>${esc(sub)}</small>${ppBadge(f)}${avBadge(f)}</span><span class="meta">${kc(f.kcalServ)} kcal · ${fmtG(f.proServ)}g</span></button>`;
   let list;
   if (MI.tab === 'home') {
     list = m.home.length ? m.home.map(f => row(f, ideaWhat(f))).join('') : '<p class="empty">Nothing from the home ideas fits what’s left today.</p>';
@@ -5052,6 +5060,269 @@ function saveIdeaMeal(f) {
   const m = { id: uid(), name: f.name, servings: 1, items: f.items.map(it => ({ food: { ...it.food }, qty: it.qty, unit: it.unit })) };
   const t = mealTotals(m); m.kcal = Math.round(t.kcal); m.pro = Math.round(t.pro);   // like Save meal, without touching a meal you're building
   S.meals.push(m); touchMeta(); haptic(); toast('Saved to My meals');
+}
+
+/* =================== v131: FOODS YOU AVOID ===================
+   Kan, 30 Nov 2026: "a feature that asks users, old and new for any dietary restrictions… when the app is suggesting meals it will
+   be around what restrictions they have". He chose "show it with a warning" for foods that clash, rather than hiding them.
+   Saved inside the targets (synced like times and free, nothing new at the top level): S.targets.diet = {avoid: [keys], own: [words], at}.
+   No diet = not asked yet (Today asks once); avoid: [] = "None". Old data loads unchanged.
+   What a food has (worked out when shown, never stored, except what Open Food Facts says about a pack):
+   1. Open Food Facts, for scanned packs: allergens and traces, the vegan/vegetarian reading of the ingredients, and halal, kosher,
+      vegan or gluten-free labels (alg, dok, dchk on the food). Older scans ask once, only when you avoid something.
+   2. A short list for built-in dishes whose names don't say it (egusi usually has crayfish, pizza has cheese).
+   3. Words in the name, in English and French (bacon, fromage, wraps…), with exceptions (turkey bacon, peanut butter, almond milk).
+   Meals, home ideas and grouped meals add up their ingredients. With what's left unknown, nothing is promised safe: the
+   warnings say to check the label. Home ideas that clash are left out of Plan my day and What fits; your own foods stay, with a
+   warning, and the planner leans away from them. More ideas lists everything that fits, clashing ones last with a warning. */
+const DIET_OPTS = [['vegetarian', 'Vegetarian'], ['vegan', 'Vegan'], ['pescatarian', 'Pescatarian'], ['halal', 'Halal'], ['kosher', 'Kosher'], ['nopork', 'No pork'], ['nobeef', 'No beef']];
+const ALG_OPTS = [['peanut', 'Peanuts'], ['treenut', 'Tree nuts'], ['sesame', 'Sesame'], ['milk', 'Milk / dairy'], ['lactose', 'Lactose'], ['egg', 'Eggs'], ['fish', 'Fish'], ['shellfish', 'Shellfish'],
+  ['soy', 'Soy'], ['gluten', 'Gluten / wheat'], ['mustard', 'Mustard'], ['sulphite', 'Sulphites']];
+const DT_KEYS = [...DIET_OPTS, ...ALG_OPTS].map(x => x[0]), DT_LABEL = Object.fromEntries([...DIET_OPTS, ...ALG_OPTS]);
+const DT_ALLERGY = new Set(ALG_OPTS.map(x => x[0]));
+const DT_WORD = { pork: 'pork', beef: 'beef', poultry: 'chicken or turkey', meat: 'meat', fish: 'fish', shellfish: 'shellfish', egg: 'egg', milk: 'milk', gluten: 'gluten', soy: 'soy',
+  peanut: 'peanuts', treenut: 'tree nuts', sesame: 'sesame', mustard: 'mustard', sulphite: 'sulphites', alcohol: 'alcohol', honey: 'honey', animal: 'animal products', meatmilk: 'meat with dairy' };
+const DT_MEATS = ['pork', 'beef', 'poultry', 'meat'];
+const DT_RULE = { vegetarian: [...DT_MEATS, 'fish', 'shellfish'], vegan: [...DT_MEATS, 'fish', 'shellfish', 'egg', 'milk', 'honey', 'animal'], pescatarian: DT_MEATS,
+  halal: ['pork', 'alcohol'], kosher: ['pork', 'shellfish'], nopork: ['pork'], nobeef: ['beef'], lactose: ['milk'] };
+/* [tag, words that mean it, phrases taken out first (they don't)] on the name, lowercased with accents taken off (pkgName) */
+const DT_WORDS = [
+  ['pork', /\b(pork|porc|ham|jambon|bacon|sausages?|saucisses?|pepperoni|salami|prosciutto|chorizo|pancetta|lard|b\.?m\.?t)\b/,
+    /\b(turkey|dinde|veggie|vegan|plant[- ]based) (style )?(bacon|ham|sausages?|pepperoni|salami|jambon)\b|\b(bacon|ham|sausages?|jambon|saucisses?)( \w+)? (turkey|dinde)\b/g],
+  ['beef', /\b(beef|boeuf|steak|burgers?|hamburger|cheeseburger|mcdouble|big mac|quarter pounder|smoked meat|suya|veal|veau|brisket|meatballs?|bolognese|chili|pho)\b/,
+    /\b(chicken|poulet|turkey|dinde|veggie|vegan|plant[- ]based|beyond|impossible|fish|salmon|bean|lentil) (burgers?|chili|pho|meatballs?|bolognese)\b|\bsalmon steak\b|\btuna steak\b|\bsweet chill?i\b|\bchill?i (sauce|flakes|powder|oil)\b/g],
+  ['poultry', /\b(chicken|poulet|turkey|dinde|mcnuggets?|nuggets?|mcchicken|mccrispy|wings?|duck|canard|buffalo|snack wrap)\b/, /\b(veggie|vegan|plant[- ]based|meatless) (chicken|nuggets?|poulet)\b/g],
+  ['meat', /\b(lamb|agneau|goat|mutton|mouton|venison|bison|gelatine?|meat|viande)\b/, /\bgoat cheese\b|\bfromage de chevre\b|\bmeat(less)?[- ]free\b|\bmeatless\b|\bplant[- ]based meat\b/g],
+  ['fish', /\b(fish|poisson|salmon|saumon|tuna|thon|basa|swai|tilapia|cod|morue|whiting|merlan|mackerel|maquereau|sardines?|anchov\w*|trout|truite|halibut|haddock|pollock|goberge|croaker|stockfish|catfish|herring|hareng|filet-o-fish|sushi)\b/, null],
+  ['shellfish', /\b(shrimps?|crevettes?|prawns?|crabe?s?|lobster|homard|crayfish|scallops?|petoncles?|mussels?|moules?|clams?|oysters?|huitres?|calamari|squid|octopus|california roll)\b/, null],
+  ['egg', /\b(eggs?|oeufs?|omelett?e|mayo|mayonnaise|aioli|mcmuffin|pancakes?|hotcakes|waffles?|crepes?|muffins?|brioche|custard|meringue|caesar|tartar|chin chin|ranch|mcchicken|junior chicken)\b/, /\b(eggplant|egg-?free|sans oeufs?|egg roll)\b/g],
+  ['milk', /\b(milk|lait|cheese|cheesy|cheeseburgers?|mcdouble|big mac|fromage|ranch|cheddar|mozzarella|parmesan|yogh?o?urts?|skyr|kefir|cream|creme|butter|beurre|whey|lactoserum|casein\w*|ghee|ice cream|gelato|latte|cappuccino|mocha|paneer|ricotta|cottage|queso|milkshake|parfait|poutine|alfredo|whipped|cool whip|halo top|pancakes?|hotcakes|waffles?|muffins?|mac and cheese|mashed|caesar|pizza|chin chin)\b/,
+    /\b(almond|amande|soy|soja|oat|avoine|coconut|coco|cashew|cajou|rice|riz|plant[- ]based) (milk|lait|boisson|drink|beverage|cream|yogh?o?urt)\b|\b(peanut|arachides?|nut|almond|amande|cashew|apple|pomme|cocoa|cacao|shea|sunflower) (butter|beurre)\b|\bbeurre d.(arachides?|amandes?)\b|\bdairy-?free\b|\bsans produits laitiers\b|\bcream of (wheat|rice)\b|\bice cream cone\b/g],
+  ['gluten', /\b(wheat|ble|bread|pain|toast|bagels?|buns?|wraps?|mcwrap|tortillas?|pitas?|naan|pasta|pates|spaghetti|macaroni|noodles?|nouilles?|ramen|indomie|couscous|semolina|semo|semovita|barley|orge|rye|seigle|flour|farine|crackers?|biscuits?|cookies?|cakes?|muffins?|donuts?|doughnuts?|pancakes?|hotcakes|waffles?|crepes?|croissants?|pastry|pie|pizza|burgers?|hamburger|cheeseburger|mcdouble|big mac|quarter pounder|sandwich|sub|6-inch|footlong|timwich|mcmuffin|nuggets?|mcnuggets?|mcchicken|mccrispy|filet-o-fish|breaded|panko|crispy|tempura|seitan|beer|biere|soy sauce|teriyaki|granola|cereals?|chin chin|puff-puff|agege|gravy|poutine|bulgur|farro|spelt|malt|burrito|caesar|mac and cheese|junior chicken)\b/,
+    /\b(gluten-?free|sans gluten|corn tortillas?|rice (noodles?|cakes?|crackers?)|rice paper)\b|\bgf\b/g],
+  ['soy', /\b(soy|soja|soya|tofu|tempeh|edamame|miso|teriyaki|soy sauce)\b/, /\bsoy-?free\b/g],
+  ['peanut', /\b(peanuts?|arachides?|groundnuts?|cacahuetes?|satay|suya)\b/, /\bpeanut-?free\b|\bsans arachides\b/g],
+  ['treenut', /\b(almonds?|amandes?|cashews?|cajou|walnuts?|pecans?|pistachios?|pistaches?|hazelnuts?|noisettes?|nutella|macadamia|brazil nuts?|pine nuts?|praline|marzipan|pesto|nuts|noix)\b/,
+    /\b(coconut|noix de coco|nut-?free|sans noix|doughnuts?|peanuts?|nutmeg|butternut)\b/g],
+  ['sesame', /\b(sesame|tahini|tahina|hummus|houmous|halva)\b/, null],
+  ['mustard', /\b(mustard|moutarde|dijon)\b/, null],
+  ['sulphite', /\b(wine|vin|sulphites?|sulfites?|raisins?|dried apricots?|dried fruit)\b/, null],
+  ['alcohol', /\b(wine|vin|beer|biere|vodka|rum|rhum|whisk(e)?y|bourbon|liqueur|cocktail|sake|brandy|cognac|tequila)\b/, /\bbourbon bbq\b|\bnon-?alcoholic\b|\bsans alcool\b/g],
+  ['honey', /\b(honey|miel)\b/, null],
+];
+/* "free" on the pack rules a tag out, whatever else the name says */
+const DT_FREE = { gluten: /\b(gluten-?free|sans gluten)\b/, milk: /\b(dairy-?free|sans produits laitiers|vegan)\b/, egg: /\b(egg-?free|sans oeufs?|vegan)\b/, peanut: /\b(peanut-?free|sans arachides)\b/,
+  treenut: /\b(nut-?free|sans noix)\b/, soy: /\b(soy-?free|sans soja)\b/ };
+/* may have: usually, not always */
+const DT_MAY = [['fish', /\bcaesar\b/], ['gluten', /\b(oats?|oatmeal|avoine|gruau|oat porridge|caesar)\b/], ['treenut', /\b(granola|butter chicken)\b/], ['sesame', /\b(bagels?|burgers?|buns?|cheeseburger|big mac|mcdouble|quarter pounder|shawarma)\b/],
+  ['milk', /\b(protein (shake|powder)|shake|chocolate|chocolat|donuts?|doughnuts?|cookies?|cakes?|croissants?|brioche|naan|bread)\b/], ['egg', /\b(noodles?|pasta|cookies?|cakes?|donuts?|doughnuts?|mashed)\b/],
+  ['soy', /\b(protein bar|bars?|bread|donuts?|doughnuts?)\b/], ['peanut', /\b(protein bar|granola|chocolate bar)\b/]];
+/* low in lactose: hard cheese and butter (for "Lactose" only; they still have milk for a milk allergy), and lactose-free products */
+const DT_LOWLAC = /\b(fromage )?(cheddar|parmesan|parmigiano|swiss|gouda|emmental)( cheese)?\b|\b(butter|beurre|ghee)\b/g, DT_LACFREE = /\b(lactose-?free|sans lactose)\b/;
+/* built-in dishes whose names don't say it: added to what the name gives (a trailing ? = may have) */
+const DT_FOODS = {
+  'Egusi soup': ['meat?', 'fish?', 'shellfish?'], 'Okra soup': ['meat?', 'fish?', 'shellfish?'], 'Efo riro': ['meat?', 'fish?', 'shellfish?'], 'Ogbono soup': ['meat?', 'fish?', 'shellfish?'],
+  'Tomato stew': ['meat?'], 'White rice and stew': ['meat?'], 'Jollof rice': ['meat?'], 'Fried rice (Nigerian)': ['meat?', 'shellfish?', 'egg?'], 'Moi moi': ['egg?', 'fish?'],
+  'Meat pie': ['beef', 'gluten', 'egg', 'milk'], 'Indomie noodles (dry weight)': ['soy?', 'egg?'], 'Akara (bean fritters)': [], 'Agege bread': ['milk?'],
+  'Chicken shawarma wrap': ['sesame?', 'milk?'], 'Chicken shawarma plate': ['sesame?', 'milk?'], 'Butter chicken': ['milk', 'treenut?'], 'Pizza, pepperoni': ['beef?'],
+  'Spaghetti with meat sauce': ['beef'], 'Chicken stir fry': ['soy'], 'Beef pho': ['fish'], 'Sushi, California roll': ['egg?', 'sesame?', 'soy?'], 'Chicken burrito': ['milk?'],
+  'Burrito bowl': ['meat?', 'milk?'], 'Donut, glazed': ['egg', 'milk'], 'Granola bar': ['soy?'], 'Breakfast sandwich (egg, cheese, sausage)': [], 'Chili con carne': [],
+  /* chain items (from each chain's own ingredient lists) */
+  "McDonald's Breakfast Burrito": ['pork', 'egg', 'milk'], "McDonald's Filet-O-Fish": ['milk', 'egg'], "McDonald's Big Mac": ['egg'], "McDonald's McCrispy": ['egg?', 'milk?'],
+  "McDonald's Spicy Buffalo Snack Wrap (grilled)": ['milk?', 'egg?'], "McDonald's Creamy Chipotle Chicken McWrap (grilled)": ['milk', 'egg'], "McDonald's Sweet Chili McWrap (grilled)": ['poultry'],
+  'Tim Hortons Turkey Bacon Club': ['pork', 'gluten', 'egg?'], 'Tim Hortons Bagel BELT': ['pork', 'egg'], 'Tim Hortons Steak Classic Breakfast Wrap': ['egg', 'milk?'],
+  "Tim Hortons Bacon Farmer's Wrap": ['egg', 'milk'], "Tim Hortons Sausage Farmer's Wrap": ['egg', 'milk'], 'Tim Hortons Bacon Maple Timwich': ['egg', 'milk'],
+  'Tim Hortons Chili, regular': ['milk?'], 'Tim Hortons Chili, large': ['milk?'], 'Subway Tuna 6-inch': ['egg'],
+};
+const OFF_ALG = { milk: 'milk', gluten: 'gluten', eggs: 'egg', soybeans: 'soy', peanuts: 'peanut', nuts: 'treenut', 'sesame-seeds': 'sesame', fish: 'fish', crustaceans: 'shellfish',
+  molluscs: 'shellfish', mustard: 'mustard', 'sulphur-dioxide-and-sulphites': 'sulphite' };
+const OFF_DIET_FIELDS = 'allergens_tags,traces_tags,ingredients_analysis_tags,labels_tags';
+/* what Open Food Facts says about a pack: alg (our tags, ? = traces), dok (labels that rule things out), dchk (looked up) */
+function offDiet(f, p) {
+  if (!p || !['allergens_tags', 'traces_tags', 'ingredients_analysis_tags', 'labels_tags'].some(k => Array.isArray(p[k]))) return f;
+  const tag = a => [...new Set((a || []).map(x => OFF_ALG[String(x).replace(/^[a-z]{2}:/, '')]).filter(Boolean))];
+  const c = tag(p.allergens_tags), m = tag(p.traces_tags).filter(x => !c.includes(x));
+  const an = (p.ingredients_analysis_tags || []).map(x => String(x).replace(/^[a-z]{2}:/, '')), lb = (p.labels_tags || []).map(x => String(x).replace(/^[a-z]{2}:/, ''));
+  const ok = [];
+  if (an.includes('vegan') || lb.some(x => /^vegan/.test(x))) ok.push('vegan');
+  else if (an.includes('vegetarian') || lb.some(x => /^vegetarian/.test(x))) ok.push('vegetarian');
+  if (lb.some(x => /halal/.test(x))) ok.push('halal');
+  if (lb.some(x => /kosher/.test(x))) ok.push('kosher');
+  if (lb.some(x => /gluten-free|no-gluten|sans-gluten/.test(x))) ok.push('glutenfree');
+  if (!ok.includes('vegan') && an.includes('non-vegan') && !c.some(x => ['milk', 'egg', 'fish', 'shellfish'].includes(x))) m.push('animal');
+  if (!ok.length && an.includes('non-vegetarian') && !c.some(x => ['fish', 'shellfish'].includes(x))) m.push('meat');
+  delete f.alg; delete f.dok;
+  if (c.length || m.length) f.alg = [...c, ...m.map(x => x + '?')];
+  if (ok.length) f.dok = ok;
+  f.dchk = 1; return f;
+}
+const dtCache = new Map();
+function dtLeaf(f) {
+  const key = `${f.source}|${f.name}|${f.brand || ''}|${(f.alg || []).join()}|${(f.dok || []).join()}`;
+  if (dtCache.has(key)) return dtCache.get(key);
+  const n = pkgName(`${f.name || ''} ${f.brand || ''}`).replace(/[’`]/g, "'"), out = new Set();
+  const veto = new Set(Object.keys(DT_FREE).filter(t => DT_FREE[t].test(n)));   // "gluten-free bread" has no gluten
+  DT_WORDS.forEach(([t, re, ex]) => { if (!veto.has(t) && re.test(ex ? n.replace(ex, ' ') : n)) out.add(t); });
+  DT_MAY.forEach(([t, re]) => { if (!veto.has(t) && !out.has(t) && re.test(n)) out.add(t + '?'); });
+  if (f.source === 'built-in' || f.source === 'chain') (DT_FOODS[f.name] || []).forEach(t => out.add(t));
+  (f.alg || []).forEach(t => out.add(t));
+  if (out.has('milk')) {   // low in lactose when the only dairy words are hard cheese or butter (or it says lactose-free)
+    const mw = DT_WORDS.find(x => x[0] === 'milk'), n1 = n.replace(mw[2], ' '), named = mw[1].test(n1), other = (f.alg || []).includes('milk') || ((f.source === 'built-in' || f.source === 'chain') && (DT_FOODS[f.name] || []).includes('milk'));
+    if (DT_LACFREE.test(n) || (named && !other && !mw[1].test(n1.replace(DT_LOWLAC, ' ')))) out.add('lowlac');
+  }
+  const ok = f.dok || [], drop = ts => ts.forEach(t => { out.delete(t); out.delete(t + '?'); });
+  if (ok.includes('vegan')) drop([...DT_MEATS, 'fish', 'shellfish', 'egg', 'milk', 'honey', 'animal']);
+  else if (ok.includes('vegetarian')) drop([...DT_MEATS, 'fish', 'shellfish']);
+  if (ok.includes('glutenfree')) drop(['gluten']);
+  [...out].forEach(t => { if (t.endsWith('?') && out.has(t.slice(0, -1))) out.delete(t); });
+  if (dtCache.size > 3000) dtCache.clear();
+  dtCache.set(key, out); return out;
+}
+/* the foods inside a meal, home idea or grouped meal (and a cooked pack's own pack) */
+function dtParts(f) {
+  if (!f) return [];
+  if (f.items?.length) return f.items.map(i => i.food).filter(Boolean);
+  if (f.source === 'meal') { const m = mealOf(f); if (m?.items?.length) return m.items.map(i => i.food).filter(Boolean); }
+  if (f.source === 'idea') { const i = ideaFoods().find(x => x.id === f.id); if (i) return i.items.map(x => x.food); }
+  return [];
+}
+function dtTags(f, depth = 0) {
+  const parts = depth < 3 ? dtParts(f) : [];
+  if (!parts.length) {
+    const own = f.cookOf ? S.foods.find(x => x.id === f.cookOf) : null;
+    return own ? new Set([...dtLeaf(f), ...dtLeaf(own)]) : dtLeaf(f);
+  }
+  const out = new Set(); parts.forEach(p => dtTags(p, depth + 1).forEach(t => out.add(t)));
+  [...out].forEach(t => { if (t.endsWith('?') && out.has(t.slice(0, -1))) out.delete(t); });
+  if (out.has('lowlac') && parts.some(p => { const s = dtTags(p, depth + 1); return s.has('milk') && !s.has('lowlac'); })) out.delete('lowlac');
+  return out;
+}
+const dtDiet = () => S.targets?.diet || null;
+const dtAvoid = () => (dtDiet()?.avoid || []).filter(k => DT_KEYS.includes(k));
+const dtOwn = () => (dtDiet()?.own || []).filter(Boolean);
+const dtOn = () => !!(dtAvoid().length || dtOwn().length);
+const dtStem = w => { w = pkgName(w).trim(); return w.length > 4 ? w.replace(/(ies)$/, 'y').replace(/(es|s)$/, '') : w; };
+const dtNames = f => [f, ...dtParts(f)].map(x => pkgName(x?.name || ''));
+/* what in this food clashes with what you avoid: {has, may, own} (null when nothing does, or you avoid nothing) */
+function clashes(f) {
+  if (!f || !dtOn()) return null;
+  const tg = dtTags(f), has = new Set(), may = new Set();
+  dtAvoid().forEach(k => {
+    (DT_RULE[k] || [k]).forEach(t => { if (k === 'lactose' && tg.has('lowlac')) return; if (tg.has(t)) has.add(t); else if (tg.has(t + '?')) may.add(t); });
+    if (k === 'kosher' && ['beef', 'poultry', 'meat'].some(t => tg.has(t)) && tg.has('milk')) has.add('meatmilk');
+  });
+  const names = dtNames(f), own = dtOwn().filter(w => { const s = dtStem(w); return s.length >= 3 && names.some(n => n.includes(s)); });
+  if (!has.size && !may.size && !own.length) return null;
+  const allergy = dtAvoid().some(k => DT_ALLERGY.has(k) && (has.has(k) || may.has(k) || (k === 'lactose' && has.has('milk'))));
+  return { has: [...has], may: [...may].filter(t => !has.has(t)), own, allergy };
+}
+const dtList = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+function clashTxt(c) {
+  const has = [...c.has.map(t => DT_WORD[t]), ...c.own], may = c.may.map(t => DT_WORD[t]);
+  return [has.length ? `Has ${dtList(has)}` : '', may.length ? `${has.length ? 'may have' : 'May have'} ${dtList(may)}` : ''].filter(Boolean).join(', ');
+}
+/* a small warning under a food's name in lists */
+function avBadge(f) { const c = clashes(f); return c ? `<span class="av-b" title="${esc(clashTxt(c))}, which you avoid">⚠ ${esc(clashTxt(c))}</span>` : ''; }
+/* How much?: the warning, worded for what you avoid */
+function avoidHtml(f) {
+  const c = clashes(f); if (!c) return '';
+  return `<p class="gwarn av-w" id="aAvoid">⚠ ${esc(clashTxt(c))}, which you avoid.${c.allergy ? ' With an allergy, always check the label.' : ''}</p>`;
+}
+/* older scans: ask Open Food Facts once for allergens and labels, only when you avoid something */
+const dtTried = new Set();
+async function dietFill(f) {
+  if (!dtOn() || !f?.barcode || !['scan', 'label'].includes(f.source) || f.dchk || !navigator.onLine || dtTried.has(f.id)) return;
+  dtTried.add(f.id);
+  try {
+    const res = await fetch(`${OFF}/api/v2/product/${f.barcode}.json?fields=${OFF_DIET_FIELDS}`);
+    if (!res.ok) { dtTried.delete(f.id); return; }
+    const j = await res.json(); if (j.status !== 1 || !j.product) return;
+    const add = offDiet({}, j.product); if (!add.dchk) return;
+    const saved = S.foods.find(x => x.id === f.id);
+    [f, saved].forEach(t => { if (!t) return; delete t.alg; delete t.dok; if (add.alg) t.alg = add.alg; if (add.dok) t.dok = add.dok; t.dchk = 1; });
+    if (saved) touchMeta();
+    if (SH.open && $('aFood')?.dataset.id === f.id) { $('aAvoid')?.remove(); if (clashes(f)) $('aFood').insertAdjacentHTML('afterend', avoidHtml(f)); }
+  } catch (e) { dtTried.delete(f.id); }
+}
+function dietFillAll() { if (dtOn()) S.foods.filter(f => f.barcode && !f.dchk).slice(0, 12).forEach(f => dietFill(f)); }
+/* the picker: diets, allergies and intolerances, and your own words */
+function dtPickerHtml(st) {
+  const chip = ([k, l]) => `<button type="button" class="chip" data-dt="${k}" aria-pressed="${st.avoid.includes(k)}">${esc(l)}</button>`;
+  return `<div class="dt-pick"><div class="ob-label">Diet</div><div class="chips wrap dt-chips" id="dtDiet" role="group" aria-label="Diet">${DIET_OPTS.map(chip).join('')}</div>
+    <div class="ob-label">Allergies and intolerances</div><div class="chips wrap dt-chips" id="dtAlg" role="group" aria-label="Allergies and intolerances">${ALG_OPTS.map(chip).join('')}</div>
+    <label class="dt-own">Anything else you don’t eat?<input id="dtOwn" maxlength="120" autocomplete="off" placeholder="e.g. mushrooms, strawberries" value="${esc(st.own.join(', '))}"></label></div>`;
+}
+const dtParse = s => [...new Set(String(s || '').split(/[,;\n]/).map(x => x.trim().toLowerCase().slice(0, 30)).filter(x => x.length >= 3))].slice(0, 12);
+function dtWire(el, st) {
+  el.querySelectorAll('[data-dt]').forEach(b => b.onclick = () => { const k = b.dataset.dt, on = !st.avoid.includes(k); haptic();
+    st.avoid = on ? [...st.avoid, k] : st.avoid.filter(x => x !== k); b.setAttribute('aria-pressed', on); st.touched = true; });
+  const o = el.querySelector('#dtOwn'); if (o) o.oninput = () => { st.own = dtParse(o.value); st.touched = true; };
+}
+const dtClean = st => { const avoid = DT_KEYS.filter(k => st.avoid.includes(k)), own = dtParse((st.own || []).join(',')); return { avoid, ...(own.length ? { own } : {}), at: todayIso() }; };
+function dtSet(st, quiet) {
+  const prev = S.targets.diet, nx = dtClean(st);
+  S.targets = { ...S.targets, diet: nx }; touchMeta(); renderAll();
+  if (quiet) return;
+  const n = nx.avoid.length + (nx.own || []).length;
+  toast(n ? `Saved: ${n} to avoid` : 'Saved: nothing to avoid', { label: 'Undo', fn: () => { const t = { ...S.targets }; if (prev === undefined) delete t.diet; else t.diet = prev; S.targets = t; touchMeta(); renderAll(); } });
+}
+function dtSummary() {
+  const d = dtDiet(); if (!d) return 'Not set yet';
+  const xs = [...dtAvoid().map(k => DT_LABEL[k]), ...dtOwn()];
+  return xs.length ? xs.join(', ') : 'Nothing';
+}
+function openDiet() {
+  const st = { avoid: [...dtAvoid()], own: [...dtOwn()] };
+  openSheet('Foods you avoid', `<p class="hint" id="dtIntro">Pick anything you don’t eat. Meal ideas and Plan my day work around them, and foods that have them show a warning.</p>
+    ${dtPickerHtml(st)}
+    <p class="hint dt-note" id="dtNote">Warnings come from food names, ingredients and Open Food Facts, so they can miss things. With an allergy, always check the label.</p>
+    <button class="btn" id="dtSave" type="button">Save</button>`);
+  dtWire(sheetBody, st);
+  $('dtSave').onclick = () => { st.own = dtParse($('dtOwn').value); haptic(); closeSheet(); dtSet(st); dietFillAll(); };
+}
+/* Today asks once, everyone who hasn't answered (old and new). cutlog.dietAsk = '0' (tests) never asks on this phone */
+const dtAskOff = () => { try { return localStorage.getItem('cutlog.dietAsk') === '0'; } catch (e) { return false; } };
+function renderDtAsk() {
+  const el = $('dtAsk'); if (!el) return;
+  el.hidden = !S.onboarded || day !== todayIso() || S.targets?.diet !== undefined || dtAskOff();
+}
+$('dtAskGo').onclick = () => { haptic(); openDiet(); };
+$('dtAskNo').onclick = () => { haptic(); dtSet({ avoid: [], own: [] }); };
+function renderDietCard() {
+  if (!$('dietV')) return;
+  const d = dtDiet(); $('dietV').textContent = dtSummary(); $('dietV').classList.toggle('muted', !d || !dtOn());
+}
+$('dietEdit').onclick = () => { haptic(); openDiet(); };
+
+/* =================== v131: MEALS THAT GO TOGETHER ===================
+   Kan, 30 Nov: "make the app learn and smartly combine meals instead of throwing weird combos at you". Plan my day already leans
+   toward foods you've had in the same meal. Now, for foods you've never had together, it also steers away from sweet with savoury
+   (yogurt with rice, oats with tuna) and two starches in one meal (rice with pasta), and it learns from your ×: a suggested food
+   you take out of a meal is paired less with what stayed, and planned less in that meal (localStorage cutlog.planNo, per phone,
+   fading by half every 3 weeks). Roles come from the food's name (English and French), or its ingredients. */
+const ROLE_SWEET = /\b(yogh?o?urts?|skyr|berr\w*|blueberr\w*|bananas?|apples?|oats?|oatmeal|avoine|gruau|granola|cereals?|cereales?|pancakes?|waffles?|hotcakes|muffins?|donuts?|doughnuts?|cookies?|chocolate|chocolat|honey|miel|jam|confiture|syrup|sirop|ice cream|halo top|cool whip|whipped|fruits?|smoothies?|pudding|parfait|custard|pap|ogi|akamu|puff-puff|chin chin|cakes?|dessert|overnight|over night)\b/;
+const ROLE_SAVORY = /\b(chicken|poulet|beef|boeuf|steak|pork|porc|ham|jambon|bacon|turkey|dinde|sausages?|fish|poisson|basa|swai|salmon|saumon|tuna|thon|shrimps?|tilapia|whiting|cod|rice|riz|pasta|pates|spaghetti|noodles?|potato(es)?|patates?|fries|beans?|lentils?|chickpeas?|tofu|stew|soup|soupe|chili|curry|broccoli|spinach|vegetables?|veggies?|salad|egusi|okra|jollof|eba|fufu|yam|amala|semo|shawarma|burrito|pizza|burgers?|sushi|suya|moi moi|akara|stir fry|wings?|thighs?|efo|ogbono|eggs?|omelett?e)\b/;
+const ROLE_STARCH = /\b(rice|riz|pasta|pates|spaghetti|macaroni|noodles?|potato(es)?|patates?|fries|bread|pain|toast|bagels?|wraps?|tortillas?|pitas?|eba|fufu|pounded yam|amala|semo|yam|plantains?|oats?|oatmeal|quinoa|couscous|pancakes?|waffles?|garri|indomie)\b/;
+function roleOf(f, depth = 0) {
+  const n = pkgName(f?.name || ''), r = { sw: ROLE_SWEET.test(n), sv: ROLE_SAVORY.test(n), st: ROLE_STARCH.test(n) };
+  if (!r.sw && !r.sv && !r.st && depth < 2) dtParts(f).forEach(p => { const q = roleOf(p, depth + 1); r.sw ||= q.sw; r.sv ||= q.sv; r.st ||= q.st; });
+  return r;
+}
+const PNO_KEY = 'cutlog.planNo', PNO_HALF = 21, PNO_MAX = 200;
+const pnoLoad = () => { try { return JSON.parse(localStorage.getItem(PNO_KEY)) || {}; } catch (e) { return {}; } };
+function pnoMap() {
+  const st = pnoLoad(), m = new Map(), now = Date.now();
+  Object.entries(st.p || {}).forEach(([k, x]) => { const v = x.n * Math.pow(0.5, Math.max(0, now - x.at) / 864e5 / PNO_HALF); if (v >= 0.2) m.set(k, v); });
+  return m;
+}
+/* you took a suggested food out of a meal: remember it with what stayed, and in that meal */
+function pnoNote(gone, rest, slot) {
+  if (!gone?.food?.id) return;
+  const st = pnoLoad(), p = st.p ||= {}, now = Date.now(), bump = k => { const x = p[k], n = x ? x.n * Math.pow(0.5, Math.max(0, now - x.at) / 864e5 / PNO_HALF) : 0; p[k] = { n: n + 1, at: now }; };
+  bump(`@${slot}:${gone.food.id}`);
+  rest.forEach(x => { if (x.food?.id && x.food.id !== gone.food.id) bump([gone.food.id, x.food.id].sort().join('|')); });
+  const ks = Object.keys(p); if (ks.length > PNO_MAX) ks.sort((a, b) => p[a].at - p[b].at).slice(0, ks.length - PNO_MAX).forEach(k => delete p[k]);
+  try { localStorage.setItem(PNO_KEY, JSON.stringify(st)); } catch (e) {}
 }
 
 /* =================== v73: PLAN MY DAY ===================
@@ -5201,22 +5472,22 @@ function planCandidates() {
   });
   S.meals.forEach(m => { const f = mealFood(m); if (map.has(f.id)) return;      // saved meals you haven't logged lately still count
     const cand = mkCand(f, 1, 'serving', null, [S.slotPref?.[f.id] || 'lunch', ...(S.slotPref?.[f.id] ? [] : ['dinner'])], 0, false); if (cand) out.push(cand); });
-  ideaFoods().forEach(f => { if (map.has(f.id)) return;
+  ideaFoods().forEach(f => { if (map.has(f.id) || clashes(f)) return;      // v131: no home idea with something you avoid
     const slots = IDEA_SLOTS[f.id.slice(5)] || (f.snack ? ['snacks'] : ['lunch', 'dinner']);
     const cand = mkCand(f, 1, 'serving', null, slots, 0, true); if (cand) out.push(cand); });
   const nd = daysLogged.size, used = SLOTS.map(s => s[0]).filter(s => slotDays[s].size >= Math.max(2, nd * 0.25));
-  return { list: out, pairs, days: nd, slots: used.length >= 2 ? used : ['breakfast', 'lunch', 'dinner'] };
+  return { list: out, pairs, no: pnoMap(), days: nd, slots: used.length >= 2 ? used : ['breakfast', 'lunch', 'dinner'] };   // v131: pairs you took out
 }
 function mkCand(food, qty, unit, oil, slots, freq, idea) {
   const base = calc(food, qty, unit); if (!(base.kcal >= PLAN_MIN_KCAL)) return null;
   const small = (unit === 'serving' || unit === 'piece') && qty <= 1 && base.kcal <= 250 && food.source !== 'meal' && !idea;
   const scales = idea || food.source === 'meal' ? [1] : bigUnit(unit) ? [0.75, 1, 1.25, 1.5] : small ? [1, 2] : HAND.includes(unit) || unit === 'cup' ? [1, 1.5] : [1];
   const at = {}; scales.forEach(s => { const q = planQty(qty * s, unit), v = calc(food, q, unit); at[s] = { q, kcal: v.kcal + (OIL[oil]?.k || 0), pro: v.pro }; });
-  return { key: food.id, food, qty, unit, oil, slots, freq, idea, scales, at };
+  return { key: food.id, food, qty, unit, oil, slots, freq, idea, scales, at, role: roleOf(food), bad: !!clashes(food) };   // v131
 }
 const planQty = (q, unit) => bigUnit(unit) ? Math.max(5, Math.round(q / 5) * 5) : Math.round(q * 4) / 4;
 /* a plan: [{c, s, slot}]. Lower score is better. */
-function planScore(items, base, T, recent, pairs) {
+function planScore(items, base, T, recent, pairs, no) {
   let k = base.kcal, p = base.pro, ideas = 0, fam = 0; const per = {};
   for (const it of items) { const a = it.c.at[it.s]; k += a.kcal; p += a.pro; if (it.c.idea) ideas++; fam += Math.min(it.c.freq, 8); per[it.slot] = (per[it.slot] || 0) + 1; }
   const mid = (T.calLo + T.calHi) / 2;
@@ -5229,8 +5500,14 @@ function planScore(items, base, T, recent, pairs) {
   items.forEach(it => { if (it.c.idea && it.c.food.items?.some(x => ids.has(x.food.id))) sc += 35; });
   Object.entries(bySlot).forEach(([sl, g]) => {
     if (sl !== 'snacks' && !g.some(it => it.c.at[it.s].pro >= 15)) sc += 60;      // a main meal needs a protein (no plate of plain rice)
-    if (pairs) g.forEach((a, i) => g.slice(i + 1).forEach(b => { const n = pairs.get([a.c.key, b.c.key].sort().join('|')) || 0; if (n >= 3) sc -= 12; }));
+    if (pairs) g.forEach((a, i) => g.slice(i + 1).forEach(b => { const pk = [a.c.key, b.c.key].sort().join('|'), n = pairs.get(pk) || 0; if (n >= 3) sc -= 12;
+      /* v131: foods you've never had together that don't go together (sweet with savoury, two starches), and pairs you took out */
+      const ra = a.c.role, rb = b.c.role;
+      if (!n && ra && rb) { if ((ra.sw && !ra.sv && rb.sv && !rb.sw) || (rb.sw && !rb.sv && ra.sv && !ra.sw)) sc += 30; else if (ra.st && rb.st) sc += 18; }
+      const x = no?.get(pk); if (x) sc += 30 * Math.min(x, 3); }));
+    if (no) g.forEach(a => { const x = no.get(`@${sl}:${a.c.key}`); if (x) sc += 20 * Math.min(x, 3); });
   });
+  items.forEach(it => { if (it.c.bad) sc += 90; });   // v131: your own food with something you avoid: only when nothing else fits
   items.forEach(it => { const r = recent.indexOf(it.c.key); if (r >= 0) sc += 45 * (1 - r / Math.max(recent.length, 1)) + 15; });
   if (items.length) sc -= 6 * fam / items.length;
   Object.values(per).forEach(n => { if (n > 2) sc += (n - 2) * 40; });
@@ -5245,7 +5522,7 @@ function buildPlan(cands, slots, base, T, recent, avoidSig, minPer = 1) {
     for (let i = 0; i < n; i++) { const c = pickW(pool); if (it.some(x => x.c.key === c.key)) continue; it.push({ c, s: rnd(c.scales), slot: s }); } }); return it; };
   const sig = it => it.map(x => `${x.slot}:${x.c.key}:${x.s}`).sort().join('|');
   /* v74: a breakfast, lunch or dinner left empty is a clear miss (the food picked for it may already be in another meal) */
-  const scoreOf = it => planScore(it, base, T, recent, cands.pairs).sc + slots.filter(s => lo(s) > 0 && pools[s].length && !it.some(x => x.slot === s)).length * 250;
+  const scoreOf = it => planScore(it, base, T, recent, cands.pairs, cands.no).sc + slots.filter(s => lo(s) > 0 && pools[s].length && !it.some(x => x.slot === s)).length * 250;
   const found = new Map();
   for (let trial = 0; trial < 160; trial++) {
     let cur = fresh(), best = scoreOf(cur);
@@ -5382,6 +5659,7 @@ function planRemove(d, i) {
   const ctx = planCtx(d); let gone = null, prev, prevLater, emptied = false;
   planEdit(d, p => { gone = p.items[i]; if (!gone) return; prev = p.items.map(x => ({ ...x })); prevLater = p.later ? [...p.later] : null;
     p.items.splice(i, 1); const rest = p.items.filter(x => x.slot === gone.slot);
+    if (!gone.lock) safe(() => pnoNote(gone, rest, gone.slot));   // v131: a suggestion you took out teaches the planner
     rest.forEach(x => { x.lock = true; });
     if (!rest.length && !ctx.late.includes(gone.slot)) { emptied = true; p.later = [...new Set([...(p.later || []), gone.slot])]; } });   // the last food: decide later
   if (!gone) return;
@@ -5419,7 +5697,7 @@ function openPlanPick(s) {
   const meals = S.meals.map(mealFood), grouped = groupedLately(), own = c.list.filter(x => !x.idea && x.food.source !== 'meal').sort((a, b) => (b.slots.includes(s) - a.slots.includes(s)) || b.freq - a.freq);
   const ideas = c.list.filter(x => x.idea).sort((a, b) => b.slots.includes(s) - a.slots.includes(s));
   const PK = [];
-  const row = (f, qty, unit, sub) => { PK.push({ f, qty, unit }); const v = calc(f, qty, unit); return `<button class="item" data-pk2="${PK.length - 1}"><span class="nm">${esc(f.name)}<small>${esc(sub)}</small></span><span class="meta">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g</span></button>`; };
+  const row = (f, qty, unit, sub) => { PK.push({ f, qty, unit }); const v = calc(f, qty, unit); return `<button class="item" data-pk2="${PK.length - 1}"><span class="nm">${esc(f.name)}<small>${esc(sub)}</small>${avBadge(f)}</span><span class="meta">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g</span></button>`; };
   openSheet(`Add to ${label}`, `<p class="hint">It’s added to your ${label}, and ${label} is locked so Shuffle leaves it alone. The rest of the day is re-planned around it.</p>
     ${meals.length ? `<h3>Your meals</h3><div class="list">${meals.map(f => row(f, 1, 'serving', '1 serving')).join('')}</div>` : ''}
     ${grouped.length ? `<h3>Grouped lately</h3><div class="list" id="plGrouped">${grouped.map(f => row(f, 1, 'serving', `1 serving · ${f.grp} foods`)).join('')}</div>` : ''}
@@ -5502,7 +5780,7 @@ function renderPlan() {
     const isLate = ctx.late.includes(s);   // v102
     const lock = !isLate && g.every(x => x.lock), v = g.reduce((a, x) => { const y = planVal(x); return { kcal: a.kcal + y.kcal, pro: a.pro + y.pro }; }, { kcal: 0, pro: 0 });
     const rows = g.map(x => { const y = planVal(x), amt = `${fmtQty(x.qty)} ${unitWord(x.food, x.unit, x.qty)}${x.oil ? ` · ${OIL[x.oil].d}` : ''}`;
-      const btn = `<button class="item" data-pi="${x.i}" aria-label="${esc(x.food.name)}, ${esc(amt)}. Tap to change it"><span class="nm">${esc(x.food.name)}${(pe => pe && entryIngs(pe) ? `<span class="mi-b" role="button" tabindex="0" data-pmp="${x.i}" aria-label="What's in ${esc(x.food.name)}">${icon('i-info')}</span>` : '')(planMealEntry(x))}${x.idea ? '<i class="pl-tag">Idea</i>' : ''}<small>${esc(amt)}</small></span><span class="meta">${kc(y.kcal)} kcal · ${fmtG(y.pro)}g</span></button>`;
+      const btn = `<button class="item" data-pi="${x.i}" aria-label="${esc(x.food.name)}, ${esc(amt)}. Tap to change it"><span class="nm">${esc(x.food.name)}${(pe => pe && entryIngs(pe) ? `<span class="mi-b" role="button" tabindex="0" data-pmp="${x.i}" aria-label="What's in ${esc(x.food.name)}">${icon('i-info')}</span>` : '')(planMealEntry(x))}${x.idea ? '<i class="pl-tag">Idea</i>' : ''}<small>${esc(amt)}</small>${avBadge(x.food)}</span><span class="meta">${kc(y.kcal)} kcal · ${fmtG(y.pro)}g</span></button>`;
       return `<div class="meal-row">${btn}<button class="x" data-px="${x.i}" aria-label="Take ${esc(x.food.name)} out">${icon('i-x')}</button></div>`; }).join('');   // v112: every food, suggested or chosen
     if (isLate) return `<div class="pl-slot pl-late" data-slot="${s}"><div class="mg-h"><span>${label}<i class="pl-tag">Late</i></span><span class="mg-t">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g</span></div><p class="hint pl-room" id="plLate-${s}">Past your usual ${label.toLowerCase()} time, so it stays as planned. Still having it? Log it when you do. If not, skip it and the rest is re-planned.</p><div class="list">${rows}</div>`
       + `<button class="btn ghost pl-log" data-pl="${s}">Log ${label.toLowerCase()} · ${kc(v.kcal)} kcal</button><div class="pl-acts"><button class="linkbtn" data-psk="${s}">Skip ${label.toLowerCase()}</button></div></div>`;
@@ -6022,6 +6300,8 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 131, d: '2026-11-30', items: ['Foods you avoid: tell Cut Log about allergies, intolerances or a diet (vegetarian, vegan, halal, kosher and more), or type anything else you don\'t eat. Find it on Today or in You → Foods you avoid. Meal ideas and Plan my day work around them, and a food that has one shows a warning (scanned packs use Open Food Facts\' allergen info). With an allergy, always check the label.',
+    'Plan my day puts together meals that go together: it sticks to foods you have together, steers away from odd mixes like yogurt with rice, and learns from the foods you take out with ×.'] },
   { v: 130, d: '2026-11-29', items: ['Changing your calories in You → Goal by more than about 250 kcal now lets you pick Switch today or Ease in. Ease in moves 250 kcal a week until you reach the new range, so hunger and energy can adjust. Today and You → Goal show the next step, and you can switch straight there or stay where you are at any time.'] },
   { v: 129, d: '2026-11-27', items: ['Your real burn is shorter: tap ⓘ for how it\'s worked out and which dates it counts (always the last 4 weeks, on every Trends tab). If your last 2 weeks are noticeably faster or slower than the full 4, it says Medium confidence and suggests waiting a week before changing your target, and the calorie pop-up waits too.'] },
   { v: 128, d: '2026-11-23', items: ['Change ingredients now lets you take a food out or add one: swipe an ingredient left to remove it (Undo puts it back), or tap + Add ingredient to pick another food. It works on a meal in Plan my day (also from its ⓘ), when copying a meal to another day, and on How much?. Only that copy changes; your saved meal stays the same.'] },
@@ -6829,6 +7109,6 @@ function edgeSoon() { if (!edgeRaf) edgeRaf = requestAnimationFrame(() => { edge
 document.addEventListener('scroll', e => { const t = e.target; if (t && t.matches && t.matches(EDGE_SEL)) edgeFade(t); }, { capture: true, passive: true });
 new MutationObserver(edgeSoon).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
 addEventListener('resize', edgeSoon); edgeSoon();
-setTimeout(() => safe(regradeAll), 4000);   // v103: hand-fixed foods that lost their Nutri-Score get it back
+setTimeout(() => safe(regradeAll), 4000); setTimeout(() => safe(dietFillAll), 5000);   // v131: older scans get their allergens once, when you avoid something   // v103: hand-fixed foods that lost their Nutri-Score get it back
 initSync();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

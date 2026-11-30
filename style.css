@@ -1119,7 +1119,21 @@ details.shut>:not(summary){opacity:0;transform:translateY(-4px);transition:opaci
 /* v129: the burn card's details sit behind an ⓘ (Kan, 28 Nov: "a lot of words") */
 .burn-n .b-info{margin:0 0 0 2px;position:relative;top:3px}
 .b-info-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:var(--raised)}
+/* v131: foods you avoid (Kan, 30 Nov). Theme tokens only, so every app colour and dark mode work */
+.dt-ask{display:flex;flex-direction:column;gap:10px;padding:12px 16px;border-radius:16px;background:var(--accent-soft);border:1px solid var(--accent)}
+.dt-ask-t{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dt-ask-t b{font-size:15px;color:var(--accent)} .dt-ask-t small{font-size:12px;line-height:1.35;color:var(--muted)}
+.dt-ask-b{display:flex;gap:8px} .dt-ask-b .btn{flex:1;padding:9px 12px;font-size:14px}
+.dt-pick{display:flex;flex-direction:column;gap:8px}
+.dt-chips{gap:6px} .dt-chips .chip{padding:7px 12px;font-size:13px}
+.dt-own{display:flex;flex-direction:column;gap:6px;margin-top:4px;font-size:13px;font-weight:600;color:var(--muted)}
+.diet-v{margin:0;font-size:15px;font-weight:600;line-height:1.4} .diet-v.muted{color:var(--muted);font-weight:500}
+.ob-diet{display:flex;flex-direction:column;gap:8px} .ob-diet .linkbtn{align-self:flex-start;text-align:left}
+.item .av-b{display:block;margin-top:2px;font-size:12px;font-weight:600;color:var(--warn);white-space:normal}
+.av-w{margin:-2px 0 0}
+.fit b .fit-av{display:inline-block;font-style:normal;font-size:11px;line-height:1;margin-right:5px;color:var(--ring-over)}
 @media (min-width:980px){
+  .dt-ask{flex-direction:row;align-items:center;gap:16px} .dt-ask-t{flex:1} .dt-ask-b{flex:none} .dt-ask-b .btn{flex:none;min-width:112px}   /* v131: the question on one line on a laptop */
   #scroller{padding:28px 32px 48px calc(var(--side) + 32px)}
   :root{--side:204px}
   body::before{display:none}

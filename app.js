@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '131';
+const APP_V = '132';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -4011,6 +4011,7 @@ const GUIDE = [
       'On Today, a food you tap also has <b>Log just this now</b>, to log only that food.',
       'It follows your <b>Meal times</b> (You → Meal times). In the hour before your latest meal it keeps what\'s left light, so it doesn\'t hurt your sleep.',
       'A planned meal that\'s past its time shows as <b>Late</b> until you log it or skip it.',
+      'After your latest meal time, today\'s plan folds away; tap <b>See today\'s plan</b> on Today to look back at it.',
       'Logged something by mistake? Logged meals list their foods: tap a food\'s × to take it back out.',
       'Ate something else? It offers to re-plan the rest of the day.',
       'Eating at different times today? Switch the day to <b>Off day</b> at the top (once off-day times are set up).',
@@ -5601,7 +5602,7 @@ function renderPlanBtn() {
     $('planSub').textContent = `Next: ${slotLabel(next)} · ${kc(v.kcal)} kcal · ${fmtG(v.pro)}g`; }
   else $('planSub').textContent = 'Meals from what you eat, to hit your targets';
 }
-const PL = { tab: 'today', rebuilt: false };
+const PL = { tab: 'today', rebuilt: false, peek: false };
 function openPlan(tab) {
   PL.tab = tab || (nowH() >= dayTimes(todayIso()).last ? 'tomorrow' : 'today');
   openSheet('Plan my day', '<div id="plWrap"></div>');
@@ -5723,6 +5724,25 @@ function openPlanPick(s) {
     if (e.target.closest('#plBack')) { pick = null; openPlan(PL.tab); }
   };
 }
+/* v132 (Kan, 30 Nov, 8:03 pm: "I need the meal plan to not completely vanish or maybe add an option to view after"): once the day
+   closes, today's plan folds into "See today's plan" under the note. Read-only: each meal that was planned (or logged), what was
+   planned in it, and whether it was logged, with the plan's total next to what you ate. Open/closed is kept in memory (PL.peek). */
+function planPastHtml(d, p) {
+  const es = entriesFor(d), its = p?.items || [];
+  const slots = SLOTS.filter(([s]) => its.some(x => x.slot === s) || (its.length && es.some(e => slotOf(e) === s)));
+  if (!its.length || !slots.length) return '';
+  const sumOf = list => list.reduce((a, v) => ({ kcal: a.kcal + v.kcal, pro: a.pro + v.pro }), { kcal: 0, pro: 0 });
+  const plan = sumOf(its.map(planVal)), ate = sumOf(es);
+  const row = (n, sub, k, g) => `<div class="item"><span class="nm">${esc(n)}<small>${esc(sub)}</small></span><span class="meta">${kc(k)} kcal · ${fmtG(g)}g</span></div>`;
+  const groups = slots.map(([s, label]) => {
+    const g = its.filter(x => x.slot === s), le = es.filter(e => slotOf(e) === s), lv = sumOf(le), pv = sumOf(g.map(planVal));
+    const tag = le.length ? `<span class="mg-t pl-ok">Logged ✓ · ${kc(lv.kcal)} kcal · ${fmtG(lv.pro)}g</span>` : `<span class="mg-t">Not logged · ${kc(pv.kcal)} kcal</span>`;
+    const rows = g.length ? g.map(x => { const v = planVal(x); return row(x.food.name, `${fmtQty(x.qty)} ${unitWord(x.food, x.unit, x.qty)}${x.oil ? ` · ${OIL[x.oil].d}` : ''}`, v.kcal, v.pro); }).join('')
+      : le.map(e => row(e.name, e.detail || '', e.kcal, e.pro)).join('');
+    return `<div class="pl-pslot" data-slot="${s}"><div class="mg-h"><span>${label}</span>${tag}</div>${g.length || !le.length ? '' : '<p class="hint pl-pnote">Not in the plan; what you logged:</p>'}<div class="list">${rows}</div></div>`;
+  }).join('');
+  return `<details class="pl-past" id="plPast"${PL.peek ? ' open' : ''}><summary>See today’s plan</summary><div class="pl-pbody"><p class="hint" id="plPastSum">Planned <b>${kc(plan.kcal)} kcal · ${fmtG(plan.pro)}g</b>. You ate <b>${kc(ate.kcal)} kcal · ${fmtG(ate.pro)}g</b>.</p>${groups}</div></details>`;
+}
 function renderPlan() {
   const box = $('plWrap'); if (!box) return;
   const d = planDay(), ctx = planCtx(d), T = ctx.T;
@@ -5736,7 +5756,9 @@ function renderPlan() {
   const tabs = `<div class="seg2 pl-tabs" id="plTabs" role="group" aria-label="Which day"><button type="button" data-pt="today" aria-pressed="${PL.tab === 'today'}">Today</button><button type="button" data-pt="tomorrow" aria-pressed="${PL.tab === 'tomorrow'}">Tomorrow</button></div>`
     + (offOn() ? (k => `<div class="pl-day" id="plDay"><div class="seg2 st" id="plKind" role="group" aria-label="Work day or off day"><button type="button" data-pdk="work" aria-pressed="${k === 'work'}">Work day</button><button type="button" data-pdk="off" aria-pressed="${k === 'off'}">Off day</button></div><p class="hint" id="plDayT">${esc(dayTimesTxt(d))}</p></div>`)(dayKind(d)) : '');   // v102
   if (ctx.closed) {
-    box.innerHTML = tabs + `<p class="hint" id="plClosed">It's after ${esc(hourText(dayTimes(d).last))}, your latest meal time, so today's plan is done. Tomorrow's plan is ready when you are.</p>`; return;
+    box.innerHTML = tabs + `<p class="hint" id="plClosed">It's after ${esc(hourText(dayTimes(d).last))}, your latest meal time, so today's plan is done. Tomorrow's plan is ready when you are.</p>` + planPastHtml(d, p);
+    const pp = $('plPast'); if (pp) pp.addEventListener('toggle', () => { PL.peek = pp.open; });
+    return;
   }
   const inR = Math.round(tot.kcal) >= T.calLo && Math.round(tot.kcal) <= T.calHi, proOk = Math.round(tot.pro) >= T.protein;
   const anyLock = items.some(x => x.lock);
@@ -6300,6 +6322,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 132, d: '2026-11-30', items: ['Plan my day: after your latest meal time, today\'s plan no longer disappears. Tap See today\'s plan to look back at what was planned for each meal, which ones you logged, and the plan\'s total next to what you ate.'] },
   { v: 131, d: '2026-11-30', items: ['Foods you avoid: tell Cut Log about allergies, intolerances or a diet (vegetarian, vegan, halal, kosher and more), or type anything else you don\'t eat. Find it on Today or in You → Foods you avoid. Meal ideas and Plan my day work around them, and a food that has one shows a warning (scanned packs use Open Food Facts\' allergen info). With an allergy, always check the label.',
     'Plan my day puts together meals that go together: it sticks to foods you have together, steers away from odd mixes like yogurt with rice, and learns from the foods you take out with ×.'] },
   { v: 130, d: '2026-11-29', items: ['Changing your calories in You → Goal by more than about 250 kcal now lets you pick Switch today or Ease in. Ease in moves 250 kcal a week until you reach the new range, so hunger and energy can adjust. Today and You → Goal show the next step, and you can switch straight there or stay where you are at any time.'] },

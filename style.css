@@ -1119,6 +1119,18 @@ details.shut>:not(summary){opacity:0;transform:translateY(-4px);transition:opaci
 /* v129: the burn card's details sit behind an ⓘ (Kan, 28 Nov: "a lot of words") */
 .burn-n .b-info{margin:0 0 0 2px;position:relative;top:3px}
 .b-info-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:var(--raised)}
+/* v132: today's plan after the day closes (read-only, folded under the note) */
+.pl-past{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--raised)}
+.pl-past>summary{font-size:15px;font-weight:600}
+.pl-pbody{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.pl-pbody .hint{margin:0}
+.pl-pbody .hint b{color:var(--ink);font-weight:700}
+.pl-pslot{display:flex;flex-direction:column;gap:2px}
+.pl-pslot .mg-h{padding-bottom:2px}
+.pl-pslot .pl-ok{color:var(--protein);font-weight:700}
+.pl-pslot .item{cursor:default;padding:9px 2px}
+.pl-pslot .item:active{transform:none}
+.pl-pnote{font-size:12px}
 /* v131: foods you avoid (Kan, 30 Nov). Theme tokens only, so every app colour and dark mode work */
 .dt-ask{display:flex;flex-direction:column;gap:10px;padding:12px 16px;border-radius:16px;background:var(--accent-soft);border:1px solid var(--accent)}
 .dt-ask-t{display:flex;flex-direction:column;gap:2px;min-width:0}

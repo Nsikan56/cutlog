@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '132';
+const APP_V = '133';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -2016,6 +2016,7 @@ function openMealInfo(id, opts = {}) {
      that copy if you like), and a grouped one can be ungrouped */
   const one = e.food?.one ? (e.food.adj ? `Changed just for this ${opts.planned ? 'plan' : 'day'} from “${e.food.adj}”. That meal stays as it is.` : e.food.grp ? `Grouped from ${e.food.grp} foods you logged.` : '') : '';
   const logged = !opts.planned && e.id !== 'plan' && !!entriesFor(opts.d || day).find(x => x === e);
+  const shareable = (m => m?.items?.some(it => it.food) ? m : null)(mealOf(e.food));   // v133
   openSheet('Ingredients', `
     <div class="food-head" id="miHead"><strong>${esc(e.name)}</strong><span>${esc([amt, time].filter(Boolean).join(' · '))}</span></div>
     ${note ? `<p class="hint" id="miNote">${esc(note)}</p>` : ''}${one ? `<p class="hint" id="miOne">${esc(one)}</p>` : ''}
@@ -2023,8 +2024,10 @@ function openMealInfo(id, opts = {}) {
     <div class="mi-tot" id="miTot"><span class="n">Total<small>${allMac ? `${fmtG(sum('c'))}g carbs · ${fmtG(sum('f'))}g fat` : 'Carbs and fat aren\'t known for every ingredient'}</small></span><span class="c">${Math.round(e.kcal)}<small>kcal</small></span><span class="pill">${fmtG(e.pro)}g</span></div>
     ${opts.pi != null ? `<div class="pl-btns mi-acts" id="miActs"><button type="button" class="pl-btn" id="miAdj">${icon('i-adjust')}Change ingredients</button></div>` : ''}
     ${logged ? `<div class="pl-btns mi-acts" id="miActs"><button type="button" class="pl-btn" id="miAdj">${icon('i-adjust')}Change ingredients</button><button type="button" class="pl-btn" id="miCopy">${icon('i-plus')}Copy to another day</button><button type="button" class="pl-btn" id="miPlan">${icon('i-plan')}Add to a plan</button>${e.parts?.length ? `<button type="button" class="pl-btn" id="miUngroup">${icon('i-grip')}Ungroup</button>` : ''}</div>` : ''}
+    ${shareable ? '<button class="btn ghost" id="miShare">Share this meal</button>' : ''}
     ${opts.back ? '<button class="btn ghost" id="miBack">Back to Plan my day</button>' : ''}`);
   if ($('miBack')) $('miBack').onclick = () => { haptic(); opts.back(); };
+  if ($('miShare')) $('miShare').onclick = () => { haptic(); openShareMeal(shareable, { label: 'Back to ingredients', fn: () => openMealInfo(id, opts) }); };   // v133: the whole recipe
   /* v127b (Kan, 23 Nov: "What I want is being able to adjust the ingredients" in Plan my day): Change ingredients right here, for this
      planned meal (only the plan changes) or this logged entry (only that entry changes); the saved meal stays the same */
   if (opts.pi != null && $('miAdj')) $('miAdj').onclick = () => {
@@ -2314,7 +2317,8 @@ function openMeals(org) {
           : `<button class="edit" data-edit="${i}" aria-label="Edit ${esc(m.name)}">Edit</button>`}</div>`).join('') : '<p class="empty">No saved meals yet. Build one from the foods you cook with.</p>'}</div>
     ${org ? '<p class="hint" id="mOrgHint">Hold the handle and drag a meal up or down. The new order is saved as you go and shows wherever you pick a meal.</p>'
       : `<p class="hint">Tap a meal, choose how many, and add it.</p>
-    <button class="btn" id="newMeal">Build a new meal</button>`}`);
+    <button class="btn" id="newMeal">Build a new meal</button>
+    <button class="btn ghost" id="mShared">Add a shared meal</button>`}`);
   if (many) $('mOrg').onclick = () => {
     haptic();
     if (!org) { MORG = S.meals.map(m => m.id); openMeals(true); return; }
@@ -2341,6 +2345,7 @@ function openMeals(org) {
     openAmount(mealFood(m), { qty: 1, unit: 'serving' });
   };
   $('newMeal').onclick = () => openMealEditor({ id: null, name: '', servings: 1, items: [], kcal: '', pro: '' });
+  $('mShared').onclick = () => { haptic(); openAddShared(); };   // v133
 }
 function mealTotals(d) {
   const t = d.items.reduce((a, it) => { const v = calc(it.food, it.qty, it.unit); return { kcal: a.kcal + v.kcal, pro: a.pro + v.pro }; }, { kcal: 0, pro: 0 });
@@ -2463,7 +2468,7 @@ function openMealEditor(d) {
       : `<p class="hint">No ingredients? Type the totals for one serving instead.</p>
          <div class="grid2"><label>Calories<input id="mKin" type="number" inputmode="numeric" value="${d.kcal ?? ''}"></label><label>Protein (g)<input id="mPin" type="number" inputmode="numeric" value="${d.pro ?? ''}"></label></div>`}
     <button class="btn" id="mSave">Save meal</button>
-    ${d.id ? '<button class="btn danger" id="mDelete">Delete meal</button>' : ''}
+    ${d.id ? '<button class="btn ghost" id="mShare">Share this meal</button><button class="btn danger" id="mDelete">Delete meal</button>' : ''}
     <button class="btn ghost" id="mBack">Back to My meals</button>`);
   const keep = () => { d.name = $('mName').value; d.servings = Math.max(1, parseFloat($('mServ').value) || 1); if ($('mKin')) { d.kcal = $('mKin').value; d.pro = $('mPin').value; }
     if ($('mCooked')) d.cookedG = parseFloat($('mCooked').value) > 0 ? parseFloat($('mCooked').value) : null; };
@@ -2502,6 +2507,8 @@ function openMealEditor(d) {
     d.touched = true; back();
   };
   $('mSave').onclick = () => { keep(); if (saveMealFrom(d)) { openMeals(); toast('Meal saved'); } };
+  /* v133: share the meal as it is on screen (a picture, the recipe as text, or a Cut Log link) */
+  if ($('mShare')) $('mShare').onclick = () => { haptic(); keep(); openShareMeal(d, { label: 'Back to the meal', fn: () => openMealEditor(d) }); };
   /* v123: back to the list (Kan, 20 Nov: "We need a back to edit meal button"). Like closing: an unsaved change is kept (My meals
      shows "Finish editing your meal", Edit brings it back) and the message offers Save. */
   $('mBack').onclick = () => {
@@ -2517,6 +2524,282 @@ function openMealEditor(d) {
     toast(`Deleted ${gone.name}`, { label: 'Undo', fn: () => { S.meals.splice(i, 0, gone); touchMeta(); if (SH.open && $('sheetTitle').textContent === 'My meals') openMeals(); } });
   };
 }
+
+/* =================== v133: SHARE A MEAL ===================
+   Kan, 2 Dec 2026: "a feature where we can share our planned meals or our created meals… basically sharing recipes to other people
+   using the app or even to social media", then "for the recipe text we can also make it an image too… so we can choose image or text
+   and the link should only open to anyone that has cutlog".
+   From a saved meal (Edit meal → Share this meal) or any built meal's ⓘ (Today, Plan my day): a picture card (1080 x 1350, drawn on a
+   canvas like the recap, in one of its three palettes), the recipe as text, or a Cut Log link. Nothing is uploaded: the whole recipe
+   travels inside the link, after the # (which browsers never send to a server), as base64url JSON: {v:1, n name, s servings, g cooked
+   weight?, k/p (a meal typed in without ingredients), i: [{b built-in id | c chain id | h home idea id | f the food's numbers, q, u}]}.
+   Opening the link opens Cut Log, never a web page with the recipe: someone set up sees the meal and Add to My meals; someone who isn't
+   (or a phone whose link opened in Safari instead of the home-screen app) is told how to add it, and the meal waits until setup is done
+   (localStorage cutlog.sharedIn, this browser only). Everything read from a link is checked and rebuilt from a fixed list of fields.
+   An added meal is an ordinary saved meal (same as one built by hand), so it logs, plans, syncs and shows its ⓘ like any other. */
+const SHM_KEYS_S = { name: 80, brand: 40, servingLabel: 40, pieceLabel: 20 };
+const SHM_KEYS_N = { kcal100: 900, pro100: 100, fib100: 100, carb100: 100, fat100: 100, kcalServ: 5000, proServ: 500, fibServ: 200, carbServ: 1000, fatServ: 500,
+  servingG: 5000, servingMl: 5000, dens: 3, piece: 5000, cup: 1000, dchk: 9e12 };
+const SHM_MAX = 40, SHM_PENDING = 'cutlog.sharedIn';
+const SHM = { m: null, back: null, file: null, tok: 0 };
+/* one ingredient for the link: built-ins, chain items and home ideas by id (everyone has them), anything else by its numbers */
+function shmRef(f) {
+  if (!f) return null;
+  if (f.source === 'built-in') { const b = BUILTIN_FOODS.find(x => x.id === f.id && x.name === f.name); if (b) return { b: b.id }; }
+  if (f.source === 'chain' && CHAIN_FOODS.some(x => x.id === f.id)) return { c: f.id };
+  if (f.source === 'idea' && ideaFoods().some(x => x.id === f.id)) return { h: f.id };
+  const src = f.source === 'meal' ? (mealOf(f) ? mealFood(mealOf(f)) : f) : freshFood(f), o = {};
+  [...Object.keys(SHM_KEYS_S), ...Object.keys(SHM_KEYS_N), 'barcode', 'state', 'liquid', 'cook', 'densEst', 'nutri', 'alg', 'dok'].forEach(k => { const v = src[k]; if (v != null && v !== '') o[k] = v; });
+  if (src.cookOf) { o.state = 'cooked'; delete o.barcode; }
+  if (f.source === 'meal' || f.source === 'entry') delete o.barcode;
+  return o.name && (o.kcal100 != null || o.kcalServ != null) ? { f: o } : null;
+}
+function shmEncode(o) {
+  const b = new TextEncoder().encode(JSON.stringify(o)); let s = ''; b.forEach(x => { s += String.fromCharCode(x); });
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function shmCode(m) {
+  const items = (m.items || []).filter(it => it.food).slice(0, SHM_MAX).map(it => { const r = shmRef(it.food); return r && { ...r, q: +(+it.qty).toFixed(3), u: it.unit }; }).filter(Boolean);
+  const o = { v: 1, n: String(m.name || '').slice(0, 60), s: Math.max(1, m.servings || 1), i: items };
+  if (items.length && m.cookedG > 0) o.g = Math.round(m.cookedG);
+  if (!items.length) { o.k = Math.round(m.kcal || 0); o.p = Math.round(m.pro || 0); }
+  return shmEncode(o);
+}
+const shmLink = m => location.origin + location.pathname + '#meal=' + shmCode(m);
+/* reading a link: every value is checked, and foods are rebuilt from the fields above only */
+const shmNum = (x, max) => { const n = typeof x === 'number' ? x : NaN; return isFinite(n) && n >= 0 && n <= max ? n : null; };
+const shmStr = (x, n) => typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '';
+function shmFood(x) {
+  const f = { source: 'label' };
+  Object.entries(SHM_KEYS_S).forEach(([k, n]) => { const v = shmStr(x[k], n); if (v) f[k] = v; });
+  Object.entries(SHM_KEYS_N).forEach(([k, n]) => { const v = shmNum(x[k], n); if (v != null) f[k] = v; });
+  if (!f.name || (f.kcal100 == null && f.kcalServ == null)) return null;
+  if (typeof x.barcode === 'string' && /^\d{6,14}$/.test(x.barcode)) f.barcode = x.barcode;
+  if (['raw', 'dry', 'cooked'].includes(x.state)) f.state = x.state;
+  ['liquid', 'cook', 'densEst'].forEach(k => { if (x[k] === true) f[k] = true; });
+  if (typeof x.nutri === 'string' && /^[a-e]?$/.test(x.nutri)) f.nutri = x.nutri;
+  ['alg', 'dok'].forEach(k => { if (Array.isArray(x[k])) { const a = x[k].filter(t => typeof t === 'string' && /^[a-z]{2,20}\??$/.test(t)).slice(0, 20); if (a.length) f[k] = a; } });
+  f.id = f.barcode ? 'p' + f.barcode : 'sh' + uid();
+  return f;
+}
+function shmParse(text) {
+  const mm = String(text || '').match(/meal=([A-Za-z0-9_-]{8,12000})/); if (!mm) return null;
+  let o;
+  try { const b = atob(mm[1].replace(/-/g, '+').replace(/_/g, '/')); o = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)))); } catch (e) { return null; }
+  if (!o || typeof o !== 'object' || o.v !== 1) return null;
+  const name = shmStr(o.n, 60); if (!name) return null;
+  const raw = Array.isArray(o.i) ? o.i.slice(0, SHM_MAX) : [], items = [];
+  raw.forEach(x => {
+    if (!x || typeof x !== 'object') return;
+    let f = null;
+    if (typeof x.b === 'string') f = BUILTIN_FOODS.find(y => y.id === x.b);
+    else if (typeof x.c === 'string') f = CHAIN_FOODS.find(y => y.id === x.c);
+    else if (typeof x.h === 'string') f = ideaFoods().find(y => y.id === x.h);
+    else if (x.f && typeof x.f === 'object') f = shmFood(x.f);
+    const q = shmNum(x.q, 1e5);
+    if (!f || !(q > 0) || typeof x.u !== 'string' || !unitsFor(f).some(u => u.key === x.u)) return;
+    items.push({ food: JSON.parse(JSON.stringify(f)), qty: q, unit: x.u });
+  });
+  const sv = typeof o.s === 'number' && isFinite(o.s) ? o.s : 1, m = { name, servings: Math.min(100, Math.max(1, Math.round(sv))), items, skipped: raw.length - items.length };
+  if (items.length) {
+    const g = shmNum(o.g, 1e5); if (g > 0) m.cookedG = g;
+    const t = mealTotals(m); m.kcal = Math.round(t.kcal); m.pro = Math.round(t.pro);
+    if (m.cookedG) { m.totalK = Math.round(t.totalK); m.totalP = r1(t.totalP); }
+  } else {
+    if (raw.length) return null;   // every ingredient was unreadable
+    const k = shmNum(o.k, 2e4); if (k == null) return null;
+    m.kcal = Math.round(k); m.pro = Math.round(shmNum(o.p, 2e3) || 0);
+  }
+  return m;
+}
+/* the meal as it should travel: a saved meal, a one-time meal, or the meal being edited (what's on screen) */
+function shmFrom(d) {
+  const items = (d.items || []).filter(it => it.food), m = { name: (d.name || '').trim() || 'My meal', servings: Math.max(1, +d.servings || 1), items };
+  if (items.length) { const t = mealTotals(m); m.kcal = Math.round(t.kcal); m.pro = Math.round(t.pro); if (d.cookedG > 0) m.cookedG = d.cookedG; }
+  else { m.kcal = Math.round(+d.kcal || 0); m.pro = Math.round(+d.pro || 0); }
+  return m;
+}
+const shmAmt = it => `${fmtQty(it.qty)} ${unitWord(it.food, it.unit, it.qty)}`;
+function shmMac(m) { const f = mealFood(m); return f.carbServ != null ? { c: f.carbServ, f: f.fatServ } : null; }
+function shmSub(m) {
+  const n = m.servings; return [`Makes ${n} serving${n === 1 ? '' : 's'}`, m.cookedG ? `${kc(m.cookedG)} g cooked` : ''].filter(Boolean).join(' · ');
+}
+function shmText(m) {
+  const mc = shmMac(m), L = [m.name, shmSub(m), `Per serving: ${kc(m.kcal)} kcal · ${m.pro} g protein${mc ? ` · ${fmtG(mc.c)} g carbs · ${fmtG(mc.f)} g fat` : ''}`];
+  if (m.items.length) L.push('', m.servings > 1 ? 'Ingredients (whole recipe):' : 'Ingredients:', ...m.items.map(it => `• ${it.food.name}: ${shmAmt(it)}`));
+  L.push('', 'Shared from Cut Log'); return L.join('\n');
+}
+/* ---- the picture: 1080 x 1350 (fits Messages, WhatsApp and an Instagram post), the recap's palettes and fonts ---- */
+const SHM_W = 1080, SHM_H = 1350;
+const shmPalKey = () => { let k = ''; try { k = localStorage.getItem('cutlog.sharePal') || ''; } catch (e) {} return RC_PAL[k] ? k : 'aurora'; };
+function shmFit(ctx, t, w) { t = String(t); if (ctx.measureText(t).width <= w) return t; while (t.length > 1 && ctx.measureText(t + '…').width > w) t = t.slice(0, -1); return t.trimEnd() + '…'; }
+function shmWrap(ctx, t, w, max) {
+  const words = String(t).split(' '), lines = []; let cur = '';
+  words.forEach(x => { const nx = cur ? cur + ' ' + x : x; if (ctx.measureText(nx).width <= w || !cur) cur = nx; else { lines.push(cur); cur = x; } });
+  if (cur) lines.push(cur);
+  if (lines.length > max) { const keep = lines.slice(0, max); keep[max - 1] = shmFit(ctx, lines.slice(max - 1).join(' '), w); return keep; }
+  return lines.map(l => shmFit(ctx, l, w));
+}
+function shmPaint(cv, m, pal) {
+  cv.width = SHM_W; cv.height = SHM_H; const c = cv.getContext('2d'), X = 84, W = SHM_W - X * 2;
+  c.fillStyle = pal.base; c.fillRect(0, 0, SHM_W, SHM_H);
+  pal.blobs.forEach(([col, x, y]) => { const g = c.createRadialGradient(x * SHM_W, y * SHM_H, 0, x * SHM_W, y * SHM_H, SHM_W * 0.8); g.addColorStop(0, col); g.addColorStop(1, col + '00'); c.fillStyle = g; c.fillRect(0, 0, SHM_W, SHM_H); });
+  const s = c.createLinearGradient(0, 0, 0, SHM_H); s.addColorStop(0, 'rgba(6,7,24,.30)'); s.addColorStop(.5, 'rgba(6,7,24,.45)'); s.addColorStop(1, 'rgba(6,7,24,.62)'); c.fillStyle = s; c.fillRect(0, 0, SHM_W, SHM_H);
+  const grad = (y0, y1) => { const g = c.createLinearGradient(X, y0, X + W, y1); g.addColorStop(0, pal.num[0]); g.addColorStop(1, pal.num[1]); return g; };
+  const said = [];
+  c.textBaseline = 'alphabetic'; c.textAlign = 'left';
+  c.font = `700 30px ${RCF.b}`; c.fillStyle = pal.soft; c.letterSpacing = '6px'; c.fillText('CUT LOG · RECIPE', X, 118); c.letterSpacing = '0px';
+  c.font = `800 92px ${RCF.d}`; const nl = shmWrap(c, m.name, W, 2); c.fillStyle = grad(150, 330);
+  nl.forEach((l, i) => c.fillText(l, X, 222 + i * 92)); said.push(m.name);
+  let y = 222 + (nl.length - 1) * 92 + 62;
+  c.font = `500 36px ${RCF.b}`; c.fillStyle = pal.soft; c.fillText(shmFit(c, shmSub(m), W), X, y); said.push(shmSub(m));
+  y += 42;
+  const tw = (W - 24) / 2, th = 178;
+  [[kc(m.kcal), 'kcal a serving'], [`${m.pro}g`, 'protein a serving']].forEach(([v, k], i) => {
+    const tx = X + i * (tw + 24);
+    c.fillStyle = 'rgba(255,255,255,.09)'; c.beginPath(); c.roundRect ? c.roundRect(tx, y, tw, th, 28) : c.rect(tx, y, tw, th); c.fill();
+    c.font = `800 100px ${RCF.d}`; c.fillStyle = grad(y, y + th); c.fillText(v, tx + 32, y + 108);
+    c.font = `500 32px ${RCF.b}`; c.fillStyle = pal.soft; c.fillText(k, tx + 32, y + 152); said.push(`${v} ${k}`);
+  });
+  y += th + 54;
+  const mc = shmMac(m);
+  if (mc) { const t = `${fmtG(mc.c)} g carbs · ${fmtG(mc.f)} g fat a serving`; c.font = `500 34px ${RCF.b}`; c.fillStyle = pal.ink; c.fillText(t, X, y); said.push(t); y += 66; }
+  if (m.items.length) {
+    c.font = `700 28px ${RCF.b}`; c.fillStyle = pal.soft; c.letterSpacing = '5px'; c.fillText(m.servings > 1 ? 'INGREDIENTS · WHOLE RECIPE' : 'INGREDIENTS', X, y); c.letterSpacing = '0px'; y += 22;
+    const big = m.items.length <= 6, rowH = big ? 78 : 64, room = Math.floor((SHM_H - 110 - y) / rowH), show = m.items.length > room ? room - 1 : m.items.length;
+    m.items.slice(0, show).forEach((it, i) => {
+      const ry = y + i * rowH; c.fillStyle = 'rgba(255,255,255,.12)'; c.fillRect(X, ry + 6, W, 2);
+      c.font = `500 ${big ? 40 : 36}px ${RCF.b}`; const a = shmAmt(it), aw = Math.min(c.measureText(a).width, W * 0.42);
+      const by = ry + (big ? 60 : 52);
+      c.fillStyle = pal.ink; c.textAlign = 'left'; c.fillText(shmFit(c, it.food.name, W - aw - 28), X, by);
+      c.fillStyle = pal.soft; c.textAlign = 'right'; c.fillText(shmFit(c, a, W * 0.42), X + W, by); c.textAlign = 'left';
+      said.push(`${it.food.name}, ${a}`);
+    });
+    if (show < m.items.length) { c.font = `600 34px ${RCF.b}`; c.fillStyle = pal.soft; const t = `+ ${m.items.length - show} more`; c.fillText(t, X, y + show * rowH + 52); said.push(t); }
+  }
+  c.font = `600 28px ${RCF.b}`; c.fillStyle = pal.soft; c.fillText('Made with Cut Log', X, SHM_H - 64);
+  cv.setAttribute('aria-label', said.join('. '));
+}
+async function shmPrepare(tok) {
+  const cv = document.createElement('canvas'); shmPaint(cv, SHM.m, RC_PAL[shmPalKey()]);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png')); if (tok !== SHM.tok || !blob) return;
+  const slug = SHM.m.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'meal';
+  SHM.file = new File([blob], `cut-log-${slug}.png`, { type: 'image/png' });
+}
+function shmDraw() {
+  const tok = ++SHM.tok; SHM.file = null;
+  const paint = () => { if (tok === SHM.tok && $('smCanvas')) shmPaint($('smCanvas'), SHM.m, RC_PAL[shmPalKey()]); };
+  paint(); rcFonts().then(() => { paint(); shmPrepare(tok); });
+}
+async function shmCopy(text, ok) {
+  try { await navigator.clipboard.writeText(text); toast(ok); return true; } catch (e) { toast('Couldn’t copy. Try again.'); return false; }
+}
+/* the panel: Share this meal */
+function openShareMeal(d, back) {
+  SHM.m = shmFrom(d); SHM.back = back || null;
+  const pk = shmPalKey();
+  openSheet('Share this meal', `
+    <div class="sm-card" id="smCard"><canvas id="smCanvas" role="img"></canvas></div>
+    <div class="rc-pals" id="smPals" role="group" aria-label="Colours">${Object.entries(RC_PAL).map(([k, x]) => `<button type="button" class="rc-pal" data-sp="${k}" aria-pressed="${k === pk}" style="background:${x.blobs.slice(0, 3).map((b, i) => `radial-gradient(70% 70% at ${[20, 85, 40][i]}% ${[20, 30, 90][i]}%, ${b[0]} 0%, transparent 75%)`).join(', ')}, ${x.base}"><span>${esc(x.name)}</span></button>`).join('')}</div>
+    <button class="btn" id="smPic">Share as a picture</button>
+    <button class="btn ghost" id="smText">Share as text</button>
+    <button class="btn ghost" id="smLink">Send a Cut Log link</button>
+    <p class="hint" id="smHint">The picture and the text work anywhere: Messages, WhatsApp, Instagram. The link only opens in Cut Log, where whoever gets it can add the meal to their own My meals. Nothing is uploaded; the meal travels inside the link.</p>
+    ${back ? `<button class="btn ghost" id="smBack">${esc(back.label)}</button>` : ''}`);
+  shmDraw();
+  sheetBody.onclick = async e => {
+    const p = e.target.closest('[data-sp]');
+    if (p) { try { localStorage.setItem('cutlog.sharePal', p.dataset.sp); } catch (x) {} haptic(); sheetBody.querySelectorAll('[data-sp]').forEach(b => b.setAttribute('aria-pressed', b === p)); shmDraw(); return; }
+    if (e.target.closest('#smBack')) { haptic(); back.fn(); return; }
+    if (e.target.closest('#smPic')) {
+      haptic();
+      if (!SHM.file) { for (let i = 0; i < 40 && !SHM.file; i++) await new Promise(r => setTimeout(r, 100)); }
+      const f = SHM.file; if (!f) return;
+      if (navigator.canShare && navigator.share && navigator.canShare({ files: [f] })) {
+        try { await navigator.share({ files: [f] }); } catch (x) { if (x && x.name !== 'AbortError') toast('Sharing didn’t work. Try again.'); }
+        return;
+      }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast('Saved the picture'); return;
+    }
+    if (e.target.closest('#smText')) {
+      haptic(); const t = shmText(SHM.m);
+      if (navigator.share) { try { await navigator.share({ text: t }); } catch (x) { if (x && x.name !== 'AbortError') shmCopy(t, 'Recipe copied'); } return; }
+      shmCopy(t, 'Recipe copied'); return;
+    }
+    if (e.target.closest('#smLink')) {
+      haptic(); const url = shmLink(SHM.m), t = `${SHM.m.name}: a meal from Cut Log. Open the link in Cut Log to add it to your meals.`;
+      if (navigator.share) { try { await navigator.share({ title: SHM.m.name, text: t, url }); } catch (x) { if (x && x.name !== 'AbortError') shmCopy(url, 'Link copied'); } return; }
+      shmCopy(url, 'Link copied'); return;
+    }
+  };
+}
+/* ---- receiving ---- */
+const shmSame = (a, b) => a.name === b.name && Math.max(1, a.servings || 1) === b.servings && JSON.stringify((a.items || []).map(it => [it.food?.name, +it.qty, it.unit])) === JSON.stringify(b.items.map(it => [it.food.name, +it.qty, it.unit]))
+  && (a.items?.length ? true : a.kcal === b.kcal && a.pro === b.pro);
+const shmStandalone = () => !!(navigator.standalone || matchMedia?.('(display-mode: standalone)').matches);
+function shmPending(code) { try { if (code) localStorage.setItem(SHM_PENDING, code); else localStorage.removeItem(SHM_PENDING); } catch (e) {} }
+function shmPendingCode() { try { return localStorage.getItem(SHM_PENDING) || ''; } catch (e) { return ''; } }
+function shmInbound(code) {
+  const m = shmParse(code);
+  if (!m) { shmPending(null); toast('That meal link didn’t work. Ask for a new one.'); return false; }
+  if (!S.onboarded) { shmPending(code); openShareWelcome(m, code); return true; }
+  shmPending(null); openSharedMeal(m); return true;
+}
+/* someone who isn't set up here (or a link that opened in Safari instead of the home-screen app): the meal's name only */
+function openShareWelcome(m, code) {
+  const link = location.origin + location.pathname + '#' + code.replace(/^.*?(meal=)/, '$1');
+  openSheet('A shared meal', `
+    <div class="food-head" id="swHead"><strong>${esc(m.name)}</strong><span>A meal shared with you from Cut Log</span></div>
+    ${shmStandalone() ? '' : `<p class="hint" id="swApp">Already use Cut Log from your home screen? Links open in your browser instead, so copy this one, open Cut Log, and go to <b>My meals → Add a shared meal</b>.</p>
+    <button class="btn" id="swCopy">Copy the link</button>`}
+    <p class="hint" id="swNew">New to Cut Log? Set it up here (it's free). The meal will be ready to add when you're done.</p>
+    <button class="btn${shmStandalone() ? '' : ' ghost'}" id="swSetup">Set up Cut Log</button>`);
+  if ($('swCopy')) $('swCopy').onclick = () => { haptic(); shmCopy(link, 'Link copied'); };
+  $('swSetup').onclick = () => { haptic(); closeSheet(); };
+}
+function openSharedMeal(m) {
+  const have = S.meals.find(x => shmSame(x, m)), mc = shmMac(m), warn = m.items.some(it => clashes(it.food));
+  openSheet('Shared meal', `
+    <div class="food-head" id="smHead"><strong>${esc(m.name)}</strong><span>${esc(shmSub(m))}</span></div>
+    <p class="hint" id="smFrom">Shared with you from Cut Log. Add it to My meals to log it, plan it or change it.</p>
+    ${m.items.length ? `<h3 id="smIngH">${m.servings > 1 ? 'Ingredients · whole recipe' : 'Ingredients'}</h3><div class="mi-list" id="smList">${m.items.map(it => { const v = calc(it.food, it.qty, it.unit);
+      return `<div class="mi-r"><span class="n">${esc(it.food.name)}<small>${esc(shmAmt(it))}</small>${avBadge(it.food)}</span><span class="c">${Math.round(v.kcal)}<small>kcal</small></span><span class="pill">${fmtG(v.pro)}g</span></div>`; }).join('')}</div>` : ''}
+    <div class="mi-tot" id="smTot"><span class="n">Per serving<small>${mc ? `${fmtG(mc.c)}g carbs · ${fmtG(mc.f)}g fat` : m.items.length ? 'Carbs and fat aren\'t known for every ingredient' : 'Typed in without ingredients'}</small></span><span class="c">${kc(m.kcal)}<small>kcal</small></span><span class="pill">${m.pro}g</span></div>
+    ${warn ? '<p class="gwarn av-w" id="smAvoid">⚠ Something in this meal is on your list of foods you avoid. It\'s marked above.</p>' : ''}
+    ${m.skipped ? `<p class="gwarn" id="smSkip">${m.skipped} ingredient${m.skipped === 1 ? '' : 's'} couldn't be read and ${m.skipped === 1 ? 'was' : 'were'} left out.</p>` : ''}
+    ${have ? `<p class="hint" id="smHave">You already have this meal in My meals.</p><button class="btn" id="smOpen">Open My meals</button>` : '<button class="btn" id="smAdd">Add to My meals</button>'}
+    <button class="btn ghost" id="smNo">${have ? 'Close' : 'Not now'}</button>`);
+  $('smNo').onclick = () => { haptic(); closeSheet(); };
+  if ($('smOpen')) $('smOpen').onclick = () => { haptic(); openMeals(); };
+  if ($('smAdd')) $('smAdd').onclick = () => {
+    const taken = S.meals.some(x => x.name === m.name), meal = { id: uid(), name: taken ? `${m.name} (shared)` : m.name, servings: m.servings, items: m.items, kcal: m.kcal, pro: m.pro };
+    if (m.cookedG) { meal.cookedG = m.cookedG; meal.totalK = m.totalK; meal.totalP = m.totalP; }
+    S.meals.push(meal); touchMeta(); haptic(); openMeals();
+    toast('Added to My meals', { label: 'Undo', fn: () => { S.meals = S.meals.filter(x => x !== meal); touchMeta(); if (SH.open && $('sheetTitle').textContent === 'My meals') openMeals(); } });
+  };
+}
+/* My meals → Add a shared meal: paste a link (for a link that opened in the browser instead of the home-screen app) */
+function openAddShared() {
+  openSheet('Add a shared meal', `
+    <p class="hint" id="asWhat">Got a Cut Log meal link? Paste it here to see the meal and add it to My meals.</p>
+    <label>Meal link<input id="asIn" type="url" inputmode="url" autocomplete="off" placeholder="Paste the link"></label>
+    ${navigator.clipboard?.readText ? '<button class="btn ghost" id="asPaste">Paste from clipboard</button>' : ''}
+    <p class="gwarn" id="asErr" hidden>That doesn't look like a Cut Log meal link.</p>
+    <button class="btn" id="asGo">Show the meal</button>
+    <button class="btn ghost" id="asBack">Back to My meals</button>`);
+  const go = v => { const m = shmParse(v); if (!m) { $('asErr').hidden = false; return; } haptic(); openSharedMeal(m); };
+  $('asIn').oninput = () => { $('asErr').hidden = true; };
+  $('asGo').onclick = () => go($('asIn').value);
+  if ($('asPaste')) $('asPaste').onclick = async () => { haptic(); let t = ''; try { t = await navigator.clipboard.readText(); } catch (e) {} if (t) { $('asIn').value = t; go(t); } else toast('Nothing to paste'); };
+  $('asBack').onclick = () => { haptic(); openMeals(); };
+}
+/* a link opened while the app was already open (Safari reuses the page and only the # changes) */
+const shmHash = () => { const h = location.hash || ''; if (!/^#meal=/.test(h)) return null; return h.slice(1); };
+function shmClearHash() { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+addEventListener('hashchange', () => { const c = shmHash(); if (!c) return; if (S.onboarded) shmClearHash(); if (SH.open) closeSheet(); setTimeout(() => safe(() => shmInbound(c)), 300); });
+/* after setup, a meal that was waiting opens */
+function shmAfterSetup() { const c = shmPendingCode(); if (c && S.onboarded) { shmClearHash(); setTimeout(() => safe(() => shmInbound(c)), 900); } }
 
 /* =================== CLOUD SYNC (Firebase) =================== */
 const Sync = { ready: false, auth: null, db: null, user: null, unsub: [], state: 'local', flushing: false, timer: null };
@@ -2554,6 +2837,7 @@ function applyMeta(data) {
   S.onboarded = true; delete S.metaUnsynced;   // this account was already set up somewhere
   S.targets = Object.assign({ mode: 'lose' }, S.targets); S.milestones ||= {}; if (!S.targets.rng) noteTargets();   // v115
   applyTheme(); if (typeof hideOnboarding === 'function') hideOnboarding();
+  if (shmPendingCode()) shmAfterSetup();   // v133: set up by signing in, with a shared meal waiting
   S.stamps.meta = data.updatedAt || 0;
   S.dirty = S.dirty.filter(k => k !== 'meta');
   if (histFix118()) { S.stamps.meta = Date.now(); markDirty('meta'); }   // v118: an older copy from another device gets the same repair
@@ -3622,6 +3906,7 @@ function showOnboarding(step = 1) {
       touchMeta(); hideOnboarding(); renderAll(); haptic();
       const hi5 = S.name ? `, ${S.name}` : '';
       setTimeout(() => toast(Sync.user || !window.FIREBASE_CONFIG?.apiKey ? `You're set${hi5}. Log your first food.` : `You're set${hi5}. Tap the pill to sync.`), 400);
+      shmAfterSetup();   // v133: a shared meal that was waiting
     };
   }
   replay(b, 'swap-in'); $('onboard').scrollTop = 0;
@@ -4025,7 +4310,8 @@ const GUIDE = [
       'To change the order of your meals, tap <b>Organize</b> in My meals, drag a meal by its handle, then tap <b>Done</b>. The order shows everywhere you pick a meal.',
       'On Today and in Plan my day, tap the <b>ⓘ</b> next to a meal to see its ingredients and their numbers, scaled to how much you logged or planned. Changing the recipe later doesn\'t change days already logged.',
       'Logged foods one by one? Tap <b>Group</b> on that meal on Today and name it (<b>Save to My meals</b> keeps it). Its <b>ⓘ</b> has <b>Copy to another day</b>, <b>Add to a plan</b> and <b>Ungroup</b>.',
-      'On a meal\'s How much? or ⓘ, <b>Change ingredients</b> changes that copy only: swipe one left to remove it, or add one. <b>Save as new meal</b> keeps it.')}`, 'i-bowl', 'Build once, log in one tap'],
+      'On a meal\'s How much? or ⓘ, <b>Change ingredients</b> changes that copy only: swipe one left to remove it, or add one. <b>Save as new meal</b> keeps it.',
+      '<b>Share this meal</b> (in Edit meal or a meal\'s <b>ⓘ</b>) sends a picture, the recipe as text, or a Cut Log link. A link that opened in your browser? Paste it in <b>My meals → Add a shared meal</b>.')}`, 'i-bowl', 'Build once, log in one tap'],
   ['Weigh in', `<p class="g-lead">Your weight moves around a lot day to day. Cut Log shows the real trend underneath.</p>
     ${gStep('Choose how often in <b>You → Weigh-ins</b>: every morning, once a week, or no scale.',
       'Weigh after the bathroom, before you eat or drink.',
@@ -6322,6 +6608,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 133, d: '2026-12-02', items: ['Share a meal: in Edit meal (or a meal\'s ⓘ on Today and in Plan my day), tap Share this meal. Send it as a picture, as the recipe in text, or as a Cut Log link. The link only opens in Cut Log, where the person can add the meal to their own My meals. Got a link that opened in your browser? Copy it, then in Cut Log go to My meals → Add a shared meal.'] },
   { v: 132, d: '2026-11-30', items: ['Plan my day: after your latest meal time, today\'s plan no longer disappears. Tap See today\'s plan to look back at what was planned for each meal, which ones you logged, and the plan\'s total next to what you ate.'] },
   { v: 131, d: '2026-11-30', items: ['Foods you avoid: tell Cut Log about allergies, intolerances or a diet (vegetarian, vegan, halal, kosher and more), or type anything else you don\'t eat. Find it on Today or in You → Foods you avoid. Meal ideas and Plan my day work around them, and a food that has one shows a warning (scanned packs use Open Food Facts\' allergen info). With an allergy, always check the label.',
     'Plan my day puts together meals that go together: it sticks to foods you have together, steers away from odd mixes like yogurt with rice, and learns from the foods you take out with ×.'] },
@@ -7115,7 +7402,10 @@ if (S.onboarded) { const md = loadDraft(); if (autoResume(md)) { markDraft('resu
 if (!S.msInit && S.onboarded) { S.msInit = true; checkMilestones(true); }
 if (!S.onboarded) showOnboarding(1);
 else if (!REDUCED) document.body.classList.add('launch');
+const SHARE_LAUNCH = shmHash() || (S.onboarded ? shmPendingCode() : '');   // v133: opened from a meal link (or one waiting since setup)
+if (SHARE_LAUNCH && S.onboarded) shmClearHash();
 if (ALERT_LAUNCH) setTimeout(() => safe(() => alertOpen(ALERT_LAUNCH.what, ALERT_LAUNCH.slot)), 500);   // v91: opened from an alert (What's new waits for the next launch)
+else if (SHARE_LAUNCH) setTimeout(() => safe(() => shmInbound(SHARE_LAUNCH)), 600);   // v133 (What's new waits for the next launch)
 else { setTimeout(() => safe(newsOnLaunch), 800); setTimeout(() => safe(adjCheck), 1600); }   // v89
 /* v101: SIDEWAYS ROWS FADE AT BOTH ENDS. Kan, 7 Nov: What fits swiped to More ideas cut the first tile off hard at the left edge,
    while the right edge faded. Every row that scrolls sideways (.chips: units, meals, ranges; the What fits row; the recap cards) now

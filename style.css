@@ -637,6 +637,10 @@ details.shut>:not(summary){opacity:0;transform:translateY(-4px);transition:opaci
 .rc-pals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .rc-pal{height:56px;border-radius:14px;display:flex;align-items:flex-end;padding:6px 10px;color:#fff;font-weight:600;font-size:13px;border:2px solid transparent;text-shadow:0 1px 3px rgba(0,0,0,.45)}
 .rc-pal[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 2px var(--surface) inset}
+/* v133: Share this meal: the picture preview (4:5, like the shared picture) */
+.sm-card{width:min(100%,300px);aspect-ratio:4/5;margin:0 auto;border-radius:18px;overflow:hidden;background:#140F3D;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.sm-card canvas{display:block;width:100%;height:100%}
+#smList .av-b{display:block;margin-top:2px;font-size:12px;font-weight:600;color:var(--warn);white-space:normal}
 .rc-sw{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--raised)}
 .rc-sw span{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}.rc-sw small{font-size:13px;color:var(--muted)}
 .fit:active{transform:scale(.96)}

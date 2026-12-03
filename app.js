@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '133';
+const APP_V = '134';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -3232,6 +3232,7 @@ function pbSched(p) {
   const t = todayIso(), over = pbOver(p), cut = pbCut(over, p.n), out = { days: {}, left: over, over, cut, end: null, paid: 0 }, floor = pbFloor();
   if (cut <= 0) { out.left = 0; return out; }
   for (let x = p.from, i = 0; i < PB_MAX && out.left > 0.5 && !(p.stop && x >= p.stop); i++, x = shift(x, 1)) {
+    if (pbOff(p, x)) { i--; continue; }                                     // v134: days it was stopped before being started again
     const b = freeT(x); if (b.fday) continue;                               // a free day is never a paying day
     const c = Math.min(cut, Math.ceil(out.left / 10) * 10), lo = Math.max(floor, b.calLo - c), hi = Math.max(lo + 100, b.calHi - c), eff = b.calHi - hi;
     if (eff <= 0) continue;
@@ -3244,7 +3245,7 @@ function pbSched(p) {
 /* the pay-back a date belongs to: as the day that went over, or as a paying day */
 function pbFor(d) {
   if (mode() === 'gain') return null;
-  for (const p of pbList()) { if (d === p.d) return { p, over: true }; if (d >= p.from && d <= shift(p.from, PB_MAX + 7) && !(p.stop && d >= p.stop)) { const s = pbSched(p); if (s.days[d]) return { p, s, m: s.days[d] }; } }
+  for (const p of pbList()) { if (d === p.d) return { p, over: true }; if (d >= p.from && d <= shift(p.from, PB_MAX + 7 + pbOffLen(p)) && !(p.stop && d >= p.stop)) { const s = pbSched(p); if (s.days[d]) return { p, s, m: s.days[d] }; } }
   return null;
 }
 function pbApply(d, T0) {
@@ -3301,6 +3302,26 @@ function pbStopTxt(p) {
   return `Your usual range is back on ${pbDate(p.stop)}.`;
 }
 function pbActive() { return mode() === 'gain' ? null : pbList().find(p => !p.stop && (pbSched(p).end || '') >= todayIso()) || null; }
+/* v134 (Kan, 2 Dec: "a feature that reinstates pay backs when mistakenly cancelled"): Keep paying it back. What's left carries on
+   from today, or from tomorrow once today is done (food logged and past the latest meal time, the same rule as Stop). Finished days
+   between the stop and the restart were eaten at the usual range, so they're kept out as `off: [[first day off, first day back]]`
+   (inside the pay-back, so it syncs; nothing new at the top level). The kcal a day stays the same; it just ends later. */
+function pbOff(p, x) { return Array.isArray(p.off) && p.off.some(r => x >= r[0] && x < r[1]); }
+function pbOffLen(p) { return Array.isArray(p.off) ? p.off.reduce((n, r) => n + Math.max(0, daysBetween(r[0], r[1])), 0) : 0; }
+function pbStartDay() { const t = todayIso(); return !dayTotals(t) || nowH() < dayTimes(t).last ? t : shift(t, 1); }
+function pbResumed(p) {
+  const { stop, ...rest } = p; if (!stop) return p;
+  const st = pbStartDay();
+  return stop < st && st > p.from ? { ...rest, off: [...(Array.isArray(p.off) ? p.off : []), [stop, st]] } : rest;
+}
+/* can this stopped pay-back start again? Something left, not Building, no other pay-back running, and a day ahead to pay it */
+function pbCanResume(p) {
+  if (!p || !p.stop || mode() === 'gain' || !(pbSched(p).left > 0.5)) return false;
+  const other = pbActive(); if (other && other !== p) return false;
+  const st = pbStartDay(); return Object.keys(pbSched(pbResumed(p)).days).some(x => x >= st);
+}
+/* a pay-back stopped in the last 3 days that can start again (for Today's line) */
+function pbRecentStop() { const t = todayIso(); return pbList().find(p => p.stop && p.stop <= t && p.stop >= shift(t, -(RNG_NOTE_DAYS - 1)) && pbCanResume(p)) || null; }
 /* where the current settings start: today, or next Monday when a budgeted free day this week would leave fewer than 4 days to pay */
 function freeStart(f, t) {
   if (f.pay === 'budget' && f.extra > 0) { const ws = weekStart(t), d = shift(ws, (f.dow + 6) % 7);
@@ -4343,7 +4364,7 @@ const GUIDE = [
     ${gMore('Protein stays the same on a free day.',
       'Tap <b>✦ Free day</b> on Today to see the numbers, or skip that one.',
       'A higher weigh-in the morning after is water and salt, not fat.',
-      'Pay it back never drops below 1,800 kcal a day (or 200 under your range, if your range is lower). Going over a lowered day adds to what\'s left. Tap <b>Paying back</b> on Today to see how much is left, or stop it. Stopping before your latest meal time puts today back to your usual range too; after it, today stays and it ends from tomorrow.')}`, 'i-star', 'Eat more, or make up for it'],
+      'Pay it back never drops below 1,800 kcal a day (or 200 under your range, if your range is lower). Going over a lowered day adds to what\'s left. Tap <b>Paying back</b> on Today to see how much is left, or stop it. Stopping before your latest meal time puts today back to your usual range too; after it, today stays and it ends from tomorrow. Stopped it by mistake? Tap it again and pick <b>Keep paying it back</b>.')}`, 'i-star', 'Eat more, or make up for it'],
   ['Settings and reminders', `<p class="g-lead">Make Cut Log yours in the <b>You</b> tab.</p>
     ${gStep('<b>Goal</b>: Cutting, Maintaining or Building, with suggested targets.',
       '<b>Meal times</b>: when you usually eat. Plan my day and reminders use them. If your days off look different, turn on <b>different times on off days</b>.',
@@ -6608,6 +6629,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 134, d: '2026-12-02', items: ['Stopped a pay-back by mistake? Tap it on Today (it says Pay-back stopped for 3 days) and pick Keep paying it back. What\'s left carries on from today, or from tomorrow if today\'s eating is done, at the same amount a day. Days it was stopped stay at your usual range.'] },
   { v: 133, d: '2026-12-02', items: ['Share a meal: in Edit meal (or a meal\'s ⓘ on Today and in Plan my day), tap Share this meal. Send it as a picture, as the recipe in text, or as a Cut Log link. The link only opens in Cut Log, where the person can add the meal to their own My meals. Got a link that opened in your browser? Copy it, then in Cut Log go to My meals → Add a shared meal.'] },
   { v: 132, d: '2026-11-30', items: ['Plan my day: after your latest meal time, today\'s plan no longer disappears. Tap See today\'s plan to look back at what was planned for each meal, which ones you logged, and the plan\'s total next to what you ate.'] },
   { v: 131, d: '2026-11-30', items: ['Foods you avoid: tell Cut Log about allergies, intolerances or a diet (vegetarian, vegan, halal, kosher and more), or type anything else you don\'t eat. Find it on Today or in You → Foods you avoid. Meal ideas and Plan my day work around them, and a food that has one shows a warning (scanned packs use Open Food Facts\' allergen info). With an allergy, always check the label.',
@@ -6987,12 +7009,23 @@ function renderPbLine() {
     if (p.stop && s.left > 0.5) txt = `<b>Pay-back stopped</b><span>${kc(s.over - s.left)} of ${kc(s.over)}</span>`;
     else if (!s.end || s.end < t) txt = `<b>Paid back ✓</b><span>${kc(s.over)} kcal</span>`;
     else txt = `<b>Paying it back</b><span>until ${esc(daysBetween(t, s.end) <= 6 ? DAY_NAME(s.end) : parseIso(s.end).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</span>`; }
-  else { const o = pbOffer(day); if (o) { d = o.d; txt = `<b>Pay it back</b><span>${kc(o.over)} kcal over</span>`; } }
+  else { const o = pbOffer(day); if (o) { d = o.d; txt = `<b>Pay it back</b><span>${kc(o.over)} kcal over</span>`; }
+    else if (day === t) { const p = pbRecentStop(); if (p) { d = p.d; txt = `<b>Pay-back stopped</b><span>Resume?</span>`; } } }   // v134
   el.hidden = !d; if (!d) return;
   el.dataset.pd = d; $('pbLineT').innerHTML = txt;
 }
 $('pbLine').onclick = () => { haptic(); openPayback($('pbLine').dataset.pd); };
 var PB = null;   // the panel's pick while it's open
+/* v134: under a stopped pay-back, what starting it again would do, and the button (or why it can't) */
+function pbResumeHtml(p) {
+  if (!p || !p.stop || mode() === 'gain') return '';
+  const s = pbSched(p); if (!(s.left > 0.5)) return '';
+  const other = pbActive();
+  if (other && other !== p) return `<p class="hint" id="pbResumeHint">You’re paying back ${esc(DAY_NAME(other.d))} now. This one can start again once that’s done.</p>`;
+  if (!pbCanResume(p)) return '';
+  const r = pbSched(pbResumed(p)), st = pbStartDay(), days = Object.keys(r.days).filter(x => x >= st), first = r.days[days[0]], T = S.targets;
+  return `<p class="hint" id="pbResumeHint">Stopped by mistake? ${kc(s.left)} kcal are left. Keep paying it back: about ${kc(r.cut)} kcal less a day (${kc(first.lo)}–${kc(first.hi)}) from ${st === todayIso() ? 'today' : 'tomorrow'}, back to ${kc(T.calLo)}–${kc(T.calHi)} on ${esc(pbDate(shift(r.end, 1)))}.</p><button class="btn" id="pbResume" type="button">Keep paying it back</button>`;
+}
 function pbOptions(over) {
   const room = pbRoom(); if (room <= 0) return [];
   const min = Math.max(1, Math.ceil(over / room));
@@ -7009,7 +7042,14 @@ function openPayback(d) {
       <p class="fd-p" id="pbWhat"><b>${esc(pbWhen(mine.d))}: ${kc(s.over)} kcal over.</b><br>${done ? (mine.stop && s.left > 0.5 ? `Stopped with ${kc(s.over - s.left)} kcal paid back.` : `Paid back. You’re on your usual ${range} again.`)
         : `Being paid back at ${kc(s.cut)} kcal less a day${first ? ` (${kc(first.lo)}–${kc(first.hi)})` : ''}.`}</p>
       ${done ? '' : `<p class="hint" id="pbProg">Paid so far: ${kc(Math.max(0, s.paid))} of ${kc(s.over)} kcal. ${now ? `Today: ${kc(now.lo)}–${kc(now.hi)}. ` : ''}${ahead} day${ahead === 1 ? '' : 's'} to go; back to ${range} on ${esc(pbDate(shift(s.end, 1)))}.</p>`}
-      ${done ? '' : mine.stop ? `<p class="hint" id="pbStopped">Stopped. ${esc(pbStopTxt(mine))}</p>` : `<p class="hint">${esc(rule)}</p><button class="btn ghost" id="pbStop" type="button">Stop paying it back</button>`}`);
+      ${done ? '' : mine.stop ? `<p class="hint" id="pbStopped">Stopped. ${esc(pbStopTxt(mine))}</p>` : `<p class="hint">${esc(rule)}</p><button class="btn ghost" id="pbStop" type="button">Stop paying it back</button>`}
+      ${pbResumeHtml(mine)}`);
+    if ($('pbResume')) $('pbResume').onclick = () => {
+      const before = S.targets.payback, upd = pbResumed(mine), st = pbStartDay();
+      S.targets = { ...S.targets, payback: pbList().map(p => p === mine ? upd : p) }; touchMeta(); closeSheet(); renderAll(); haptic();
+      const r = st === t && pbSched(upd).days[t];
+      toast(r ? `Back on. Today: ${kc(r.lo)}–${kc(r.hi)}` : 'Paying it back from tomorrow', { label: 'Undo', fn: () => { S.targets = { ...S.targets, payback: before }; touchMeta(); renderAll(); } });
+    };
     if ($('pbStop')) $('pbStop').onclick = () => {
       /* v117 (Kan, 13 Nov, 8 pm: "Nothing happened it still says paying back"): today stops too while there's still eating ahead (before
          your latest meal time, or nothing logged yet). After it, today is done, so it stays and the pay-back ends from tomorrow, and says so. */

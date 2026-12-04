@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '136';
+const APP_V = '137';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -2744,7 +2744,16 @@ function openShareMeal(d, back) {
     <p class="hint" id="smHint">The picture and the text work anywhere: Messages, WhatsApp, Instagram. The link only opens in Cut Log, where whoever gets it can add the meal to their own My meals. ${shmCloud() ? 'The recipe is saved with your Cut Log account, so the link stays short and works in any app.' : 'Sign in to Cut Log for a short link that works in any app.'}</p>
     ${back ? `<button class="btn ghost" id="smBack">${esc(back.label)}</button>` : ''}`);
   shmDraw();
-  const stok = ++SHM.stok; SHM.short = null; SHM.shortP = shmShort(SHM.m).then(u => { if (stok === SHM.stok) SHM.short = u; return u; });   // v136: ready before the tap
+  const stok = ++SHM.stok; SHM.short = null; SHM.shortP = null;
+  if (shmCloud()) {   // v137: the button waits for the short link (Kan's phone took over 1.2 s, so v136 sent the long one)
+    const lb = $('smLink'); lb.disabled = true; lb.textContent = 'Making a short link…';
+    SHM.shortP = shmShort(SHM.m).then(u => {
+      if (stok !== SHM.stok) return u; SHM.short = u;
+      if ($('smLink')) { $('smLink').disabled = false; $('smLink').textContent = 'Send a Cut Log link'; }
+      if (!u && $('smHint')) $('smHint').textContent = 'The picture and the text work anywhere. Cut Log couldn’t make a short link right now (check your connection), so this link is long and Messages may cut it off. Try again in a moment.';
+      return u; });
+  }
+
   sheetBody.onclick = async e => {
     const p = e.target.closest('[data-sp]');
     if (p) { try { localStorage.setItem('cutlog.sharePal', p.dataset.sp); } catch (x) {} haptic(); sheetBody.querySelectorAll('[data-sp]').forEach(b => b.setAttribute('aria-pressed', b === p)); shmDraw(); return; }
@@ -2767,7 +2776,6 @@ function openShareMeal(d, back) {
     }
     if (e.target.closest('#smLink')) {
       haptic();
-      if (!SHM.short && SHM.shortP) await Promise.race([SHM.shortP, new Promise(r => setTimeout(r, 1200))]);
       const url = SHM.short || shmLink(SHM.m), t = `${SHM.m.name}: a meal from Cut Log. Open the link in Cut Log to add it to your meals.`;
       if (navigator.share) { try { await navigator.share({ title: SHM.m.name, text: t, url }); } catch (x) { if (x && x.name !== 'AbortError') shmCopy(url, 'Link copied'); } return; }
       shmCopy(url, 'Link copied'); return;
@@ -6679,6 +6687,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 137, d: '2026-12-03', items: ['Send a Cut Log link now waits until the short link is ready (it says Making a short link… for a moment), so a long link that Messages cuts off isn\'t sent by mistake.'] },
   { v: 136, d: '2026-12-03', items: ['Meal links are now short, so they arrive whole in Messages and any other app. When you\'re signed in, sharing saves the recipe with your Cut Log account and the link just points to it. The person opening it needs to be signed in to Cut Log too. Signed out, you still get the long link as before.'] },
   { v: 135, d: '2026-12-03', items: ['Shared meal links now arrive whole when sent in Messages. Before, Messages cut them off partway, so they opened Cut Log without the meal. A link sent before this update may have been cut off too: ask for it to be shared again.'] },
   { v: 134, d: '2026-12-02', items: ['Stopped a pay-back by mistake? Tap it on Today (it says Pay-back stopped for 3 days) and pick Keep paying it back. What\'s left carries on from today, or from tomorrow if today\'s eating is done, at the same amount a day. Days it was stopped stay at your usual range.'] },

@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '134';
+const APP_V = '135';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -2565,7 +2565,8 @@ function shmCode(m) {
   if (!items.length) { o.k = Math.round(m.kcal || 0); o.p = Math.round(m.pro || 0); }
   return shmEncode(o);
 }
-const shmLink = m => location.origin + location.pathname + '#meal=' + shmCode(m);
+const shmLink = m => location.origin + location.pathname + '#meal-' + shmCode(m);   // v135: no '=' (Messages cut links off at it)
+const SHM_RE = /meal(?:=|-|%3D)([A-Za-z0-9_-]{8,12000})/i;   // v135: new links (meal-), v133 links (meal=), and an = turned into %3D
 /* reading a link: every value is checked, and foods are rebuilt from the fields above only */
 const shmNum = (x, max) => { const n = typeof x === 'number' ? x : NaN; return isFinite(n) && n >= 0 && n <= max ? n : null; };
 const shmStr = (x, n) => typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '';
@@ -2583,7 +2584,7 @@ function shmFood(x) {
   return f;
 }
 function shmParse(text) {
-  const mm = String(text || '').match(/meal=([A-Za-z0-9_-]{8,12000})/); if (!mm) return null;
+  const mm = String(text || '').match(SHM_RE); if (!mm) return null;
   let o;
   try { const b = atob(mm[1].replace(/-/g, '+').replace(/_/g, '/')); o = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)))); } catch (e) { return null; }
   if (!o || typeof o !== 'object' || o.v !== 1) return null;
@@ -2748,7 +2749,7 @@ function shmInbound(code) {
 }
 /* someone who isn't set up here (or a link that opened in Safari instead of the home-screen app): the meal's name only */
 function openShareWelcome(m, code) {
-  const link = location.origin + location.pathname + '#' + code.replace(/^.*?(meal=)/, '$1');
+  const link = location.origin + location.pathname + '#meal-' + (String(code).match(SHM_RE) || [, ''])[1];
   openSheet('A shared meal', `
     <div class="food-head" id="swHead"><strong>${esc(m.name)}</strong><span>A meal shared with you from Cut Log</span></div>
     ${shmStandalone() ? '' : `<p class="hint" id="swApp">Already use Cut Log from your home screen? Links open in your browser instead, so copy this one, open Cut Log, and go to <b>My meals → Add a shared meal</b>.</p>
@@ -2795,7 +2796,7 @@ function openAddShared() {
   $('asBack').onclick = () => { haptic(); openMeals(); };
 }
 /* a link opened while the app was already open (Safari reuses the page and only the # changes) */
-const shmHash = () => { const h = location.hash || ''; if (!/^#meal=/.test(h)) return null; return h.slice(1); };
+const shmHash = () => { const h = location.hash || ''; if (!/^#meal(=|-|%3D)/i.test(h)) return null; return h.slice(1); };
 function shmClearHash() { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
 addEventListener('hashchange', () => { const c = shmHash(); if (!c) return; if (S.onboarded) shmClearHash(); if (SH.open) closeSheet(); setTimeout(() => safe(() => shmInbound(c)), 300); });
 /* after setup, a meal that was waiting opens */
@@ -6629,6 +6630,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 135, d: '2026-12-03', items: ['Shared meal links now arrive whole when sent in Messages. Before, Messages cut them off partway, so they opened Cut Log without the meal. A link sent before this update may have been cut off too: ask for it to be shared again.'] },
   { v: 134, d: '2026-12-02', items: ['Stopped a pay-back by mistake? Tap it on Today (it says Pay-back stopped for 3 days) and pick Keep paying it back. What\'s left carries on from today, or from tomorrow if today\'s eating is done, at the same amount a day. Days it was stopped stay at your usual range.'] },
   { v: 133, d: '2026-12-02', items: ['Share a meal: in Edit meal (or a meal\'s ⓘ on Today and in Plan my day), tap Share this meal. Send it as a picture, as the recipe in text, or as a Cut Log link. The link only opens in Cut Log, where the person can add the meal to their own My meals. Got a link that opened in your browser? Copy it, then in Cut Log go to My meals → Add a shared meal.'] },
   { v: 132, d: '2026-11-30', items: ['Plan my day: after your latest meal time, today\'s plan no longer disappears. Tap See today\'s plan to look back at what was planned for each meal, which ones you logged, and the plan\'s total next to what you ate.'] },

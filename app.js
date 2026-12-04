@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '135';
+const APP_V = '136';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -2530,7 +2530,7 @@ function openMealEditor(d) {
    using the app or even to social media", then "for the recipe text we can also make it an image too… so we can choose image or text
    and the link should only open to anyone that has cutlog".
    From a saved meal (Edit meal → Share this meal) or any built meal's ⓘ (Today, Plan my day): a picture card (1080 x 1350, drawn on a
-   canvas like the recap, in one of its three palettes), the recipe as text, or a Cut Log link. Nothing is uploaded: the whole recipe
+   canvas like the recap, in one of its three palettes), the recipe as text, or a Cut Log link. (v136: signed in, the link is short; see SHORT LINKS below.) Long links: the whole recipe
    travels inside the link, after the # (which browsers never send to a server), as base64url JSON: {v:1, n name, s servings, g cooked
    weight?, k/p (a meal typed in without ingredients), i: [{b built-in id | c chain id | h home idea id | f the food's numbers, q, u}]}.
    Opening the link opens Cut Log, never a web page with the recipe: someone set up sees the meal and Add to My meals; someone who isn't
@@ -2541,7 +2541,7 @@ const SHM_KEYS_S = { name: 80, brand: 40, servingLabel: 40, pieceLabel: 20 };
 const SHM_KEYS_N = { kcal100: 900, pro100: 100, fib100: 100, carb100: 100, fat100: 100, kcalServ: 5000, proServ: 500, fibServ: 200, carbServ: 1000, fatServ: 500,
   servingG: 5000, servingMl: 5000, dens: 3, piece: 5000, cup: 1000, dchk: 9e12 };
 const SHM_MAX = 40, SHM_PENDING = 'cutlog.sharedIn';
-const SHM = { m: null, back: null, file: null, tok: 0 };
+const SHM = { m: null, back: null, file: null, tok: 0, short: null, stok: 0 };
 /* one ingredient for the link: built-ins, chain items and home ideas by id (everyone has them), anything else by its numbers */
 function shmRef(f) {
   if (!f) return null;
@@ -2567,6 +2567,42 @@ function shmCode(m) {
 }
 const shmLink = m => location.origin + location.pathname + '#meal-' + shmCode(m);   // v135: no '=' (Messages cut links off at it)
 const SHM_RE = /meal(?:=|-|%3D)([A-Za-z0-9_-]{8,12000})/i;   // v135: new links (meal-), v133 links (meal=), and an = turned into %3D
+/* v136: SHORT LINKS. Kan, 3 Dec: a link sent to his girlfriend arrived cut off at "#meal" (Messages keeps only the start of a very long
+   link on the other person's phone). Signed in, the recipe is saved in Cut Log's cloud under shared/{id} (only invited people can save or
+   open one; nobody can change one; only who shared it can delete it), and the link carries just that id: …/cutlog/#m-K7pQ2xW9aB3c.
+   Not signed in, or the cloud can't be reached: the long link as before. */
+const SHM_SHORT_RE = /(?:^|[#\s\/=])m-([A-Za-z0-9]{12})(?![A-Za-z0-9_-])/;
+const shmShortId = t => { const s = String(t || ''); if (SHM_RE.test(s)) return null; const m = s.match(SHM_SHORT_RE); return m ? m[1] : null; };
+const shmShortLink = id => location.origin + location.pathname + '#m-' + id;
+const shmCloud = () => (Sync.ready && Sync.user && Sync.db && Sync.state !== 'denied' ? Sync.db.collection('shared') : null);
+async function shmId(code) {   // the same recipe always gets the same id (sharing it twice makes one copy)
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code))), A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let id = ''; for (let i = 0; i < 12; i++) id += A[h[i] % 62]; return id;
+}
+const shmTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
+async function shmShort(m) {
+  const col = shmCloud(); if (!col) return null;
+  try {
+    const code = shmCode(m), id = await shmId(code), ref = col.doc(id);
+    const snap = await shmTimeout(ref.get(), 8000);
+    if (!snap.exists) await shmTimeout(ref.set({ by: Sync.user.uid, at: Date.now(), code }), 8000);
+    return shmShortLink(id);
+  } catch (e) { return null; }   // rules not published yet, offline, not invited: the long link still works
+}
+/* a short link's recipe: {m} or {err: 'signin' | 'denied' | 'gone' | 'net'} */
+async function shmFetch(id) {
+  for (let i = 0; i < 40 && !(Sync.user && Sync.ready) && Sync.state !== 'signedout' && Sync.state !== 'local' && Sync.state !== 'offline'; i++) await new Promise(r => setTimeout(r, 250));
+  const col = shmCloud();
+  if (!col) return { err: Sync.state === 'denied' ? 'denied' : Sync.user || ['offline', 'error'].includes(Sync.state) ? 'net' : 'signin' };
+  try {
+    const snap = await shmTimeout(col.doc(id).get(), 10000);
+    if (!snap.exists) return { err: 'gone' };
+    const m = shmParse('meal-' + String(snap.data()?.code || ''));
+    return m ? { m } : { err: 'gone' };
+  } catch (e) { return { err: e?.code === 'permission-denied' ? 'denied' : 'net' }; }
+}
+const SHM_ERR = { signin: 'Sign in to Cut Log (You → Account and sync) to open this shared meal.', denied: 'This shared meal can only be opened by people on the Cut Log invite list.',
+  gone: 'That meal link didn’t work. Ask for a new one.', net: 'Couldn’t reach Cut Log’s cloud to open this meal. Check your connection and try again.' };
 /* reading a link: every value is checked, and foods are rebuilt from the fields above only */
 const shmNum = (x, max) => { const n = typeof x === 'number' ? x : NaN; return isFinite(n) && n >= 0 && n <= max ? n : null; };
 const shmStr = (x, n) => typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '';
@@ -2705,9 +2741,10 @@ function openShareMeal(d, back) {
     <button class="btn" id="smPic">Share as a picture</button>
     <button class="btn ghost" id="smText">Share as text</button>
     <button class="btn ghost" id="smLink">Send a Cut Log link</button>
-    <p class="hint" id="smHint">The picture and the text work anywhere: Messages, WhatsApp, Instagram. The link only opens in Cut Log, where whoever gets it can add the meal to their own My meals. Nothing is uploaded; the meal travels inside the link.</p>
+    <p class="hint" id="smHint">The picture and the text work anywhere: Messages, WhatsApp, Instagram. The link only opens in Cut Log, where whoever gets it can add the meal to their own My meals. ${shmCloud() ? 'The recipe is saved with your Cut Log account, so the link stays short and works in any app.' : 'Sign in to Cut Log for a short link that works in any app.'}</p>
     ${back ? `<button class="btn ghost" id="smBack">${esc(back.label)}</button>` : ''}`);
   shmDraw();
+  const stok = ++SHM.stok; SHM.short = null; SHM.shortP = shmShort(SHM.m).then(u => { if (stok === SHM.stok) SHM.short = u; return u; });   // v136: ready before the tap
   sheetBody.onclick = async e => {
     const p = e.target.closest('[data-sp]');
     if (p) { try { localStorage.setItem('cutlog.sharePal', p.dataset.sp); } catch (x) {} haptic(); sheetBody.querySelectorAll('[data-sp]').forEach(b => b.setAttribute('aria-pressed', b === p)); shmDraw(); return; }
@@ -2729,7 +2766,9 @@ function openShareMeal(d, back) {
       shmCopy(t, 'Recipe copied'); return;
     }
     if (e.target.closest('#smLink')) {
-      haptic(); const url = shmLink(SHM.m), t = `${SHM.m.name}: a meal from Cut Log. Open the link in Cut Log to add it to your meals.`;
+      haptic();
+      if (!SHM.short && SHM.shortP) await Promise.race([SHM.shortP, new Promise(r => setTimeout(r, 1200))]);
+      const url = SHM.short || shmLink(SHM.m), t = `${SHM.m.name}: a meal from Cut Log. Open the link in Cut Log to add it to your meals.`;
       if (navigator.share) { try { await navigator.share({ title: SHM.m.name, text: t, url }); } catch (x) { if (x && x.name !== 'AbortError') shmCopy(url, 'Link copied'); } return; }
       shmCopy(url, 'Link copied'); return;
     }
@@ -2742,6 +2781,13 @@ const shmStandalone = () => !!(navigator.standalone || matchMedia?.('(display-mo
 function shmPending(code) { try { if (code) localStorage.setItem(SHM_PENDING, code); else localStorage.removeItem(SHM_PENDING); } catch (e) {} }
 function shmPendingCode() { try { return localStorage.getItem(SHM_PENDING) || ''; } catch (e) { return ''; } }
 function shmInbound(code) {
+  const sid = shmShortId(code);
+  if (sid) {   // v136: a short link needs this Cut Log to be set up and signed in to fetch the recipe
+    if (!S.onboarded) { shmPending(code); openShareWelcome(null, code); return true; }
+    shmPending(null); toast('Opening the shared meal…');
+    shmFetch(sid).then(r => { hideToast(); if (r.m) openSharedMeal(r.m); else { if (r.err === 'net') shmPending(code); toast(SHM_ERR[r.err]); } });
+    return true;
+  }
   const m = shmParse(code);
   if (!m) { shmPending(null); toast('That meal link didn’t work. Ask for a new one.'); return false; }
   if (!S.onboarded) { shmPending(code); openShareWelcome(m, code); return true; }
@@ -2749,9 +2795,9 @@ function shmInbound(code) {
 }
 /* someone who isn't set up here (or a link that opened in Safari instead of the home-screen app): the meal's name only */
 function openShareWelcome(m, code) {
-  const link = location.origin + location.pathname + '#meal-' + (String(code).match(SHM_RE) || [, ''])[1];
+  const sid = shmShortId(code), link = sid ? shmShortLink(sid) : location.origin + location.pathname + '#meal-' + (String(code).match(SHM_RE) || [, ''])[1];
   openSheet('A shared meal', `
-    <div class="food-head" id="swHead"><strong>${esc(m.name)}</strong><span>A meal shared with you from Cut Log</span></div>
+    <div class="food-head" id="swHead"><strong>${m ? esc(m.name) : 'A meal from Cut Log'}</strong><span>${m ? 'A meal shared with you from Cut Log' : 'Shared with you from someone\'s Cut Log'}</span></div>
     ${shmStandalone() ? '' : `<p class="hint" id="swApp">Already use Cut Log from your home screen? Links open in your browser instead, so copy this one, open Cut Log, and go to <b>My meals → Add a shared meal</b>.</p>
     <button class="btn" id="swCopy">Copy the link</button>`}
     <p class="hint" id="swNew">New to Cut Log? Set it up here (it's free). The meal will be ready to add when you're done.</p>
@@ -2789,14 +2835,17 @@ function openAddShared() {
     <p class="gwarn" id="asErr" hidden>That doesn't look like a Cut Log meal link.</p>
     <button class="btn" id="asGo">Show the meal</button>
     <button class="btn ghost" id="asBack">Back to My meals</button>`);
-  const go = v => { const m = shmParse(v); if (!m) { $('asErr').hidden = false; return; } haptic(); openSharedMeal(m); };
+  const go = async v => {
+    const sid = shmShortId(v);
+    if (sid) { haptic(); $('asGo').disabled = true; const r = await shmFetch(sid); if ($('asGo')) $('asGo').disabled = false; if (r.m) openSharedMeal(r.m); else if ($('asErr')) { $('asErr').textContent = SHM_ERR[r.err]; $('asErr').hidden = false; } return; }
+    const m = shmParse(v); if (!m) { $('asErr').textContent = /#meal\s*$/.test(String(v).trim()) ? 'That link was cut off before the meal part. Ask for the meal to be shared again.' : 'That doesn\'t look like a Cut Log meal link.'; $('asErr').hidden = false; return; } haptic(); openSharedMeal(m); };
   $('asIn').oninput = () => { $('asErr').hidden = true; };
   $('asGo').onclick = () => go($('asIn').value);
   if ($('asPaste')) $('asPaste').onclick = async () => { haptic(); let t = ''; try { t = await navigator.clipboard.readText(); } catch (e) {} if (t) { $('asIn').value = t; go(t); } else toast('Nothing to paste'); };
   $('asBack').onclick = () => { haptic(); openMeals(); };
 }
 /* a link opened while the app was already open (Safari reuses the page and only the # changes) */
-const shmHash = () => { const h = location.hash || ''; if (!/^#meal(=|-|%3D)/i.test(h)) return null; return h.slice(1); };
+const shmHash = () => { const h = location.hash || ''; if (!/^#meal(=|-|%3D)/i.test(h) && !/^#m-[A-Za-z0-9]{12}$/.test(h)) return null; return h.slice(1); };
 function shmClearHash() { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
 addEventListener('hashchange', () => { const c = shmHash(); if (!c) return; if (S.onboarded) shmClearHash(); if (SH.open) closeSheet(); setTimeout(() => safe(() => shmInbound(c)), 300); });
 /* after setup, a meal that was waiting opens */
@@ -6630,6 +6679,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 136, d: '2026-12-03', items: ['Meal links are now short, so they arrive whole in Messages and any other app. When you\'re signed in, sharing saves the recipe with your Cut Log account and the link just points to it. The person opening it needs to be signed in to Cut Log too. Signed out, you still get the long link as before.'] },
   { v: 135, d: '2026-12-03', items: ['Shared meal links now arrive whole when sent in Messages. Before, Messages cut them off partway, so they opened Cut Log without the meal. A link sent before this update may have been cut off too: ask for it to be shared again.'] },
   { v: 134, d: '2026-12-02', items: ['Stopped a pay-back by mistake? Tap it on Today (it says Pay-back stopped for 3 days) and pick Keep paying it back. What\'s left carries on from today, or from tomorrow if today\'s eating is done, at the same amount a day. Days it was stopped stay at your usual range.'] },
   { v: 133, d: '2026-12-02', items: ['Share a meal: in Edit meal (or a meal\'s ⓘ on Today and in Plan my day), tap Share this meal. Send it as a picture, as the recipe in text, or as a Cut Log link. The link only opens in Cut Log, where the person can add the meal to their own My meals. Got a link that opened in your browser? Copy it, then in Cut Log go to My meals → Add a shared meal.'] },

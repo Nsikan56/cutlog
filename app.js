@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '137';
+const APP_V = '138';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -372,6 +372,12 @@ function mealPartFood(m) {
 /* v127: a one-time meal (Group on Today, or a meal changed for one copy) is a food that carries its own ingredients, 1 serving */
 const oneMeal = f => f?.one && Array.isArray(f.items) && f.items.length ? { id: f.id, one: true, name: f.name, servings: 1, items: f.items, kcal: f.kcalServ, pro: f.proServ, ...(f.grp ? { grp: f.grp } : {}), ...(f.adj ? { adj: f.adj } : {}) } : null;
 const mealOf = f => f?.source === 'meal' ? S.meals.find(x => 'meal-' + x.id === f.id) || oneMeal(f) : null;   // v127: or a one-time meal's own ingredients
+/* v138 (Kan, 9 Dec 2026, Plan my day screenshot: "The app gave me an idea for steak and potatoes but did not list the ingredients"):
+   a home idea Cut Log suggests (Plan my day, More ideas) lists its ingredients behind the ⓘ like a built meal, from the built-in foods
+   it's made of, and Change ingredients works on it (the change is a one-time meal for that plan or entry, as in v127b) */
+const ideaMeal = f => { if (f?.source !== 'idea') return null; const h = ideaFoods().find(x => x.id === f.id); return h?.items?.length ? { id: h.id, idea: true, name: h.name, servings: 1, items: h.items } : null; };
+const ingMeal = f => mealOf(f) || ideaMeal(f);
+const hasIngs = f => f?.source === 'meal' || f?.source === 'idea';
 /* the known part of a logged meal's fibre, only while the meal still gives the same calories for that amount */
 function entryFibPart(e) {
   const pf = mealPartFood(mealOf(e.food)); if (!pf || !(e.qty > 0) || !unitsFor(pf).some(u => u.key === e.unit)) return null;
@@ -528,7 +534,7 @@ function renderRows() {
   const rowHtml = e => {
     const time = e.at ? new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
     const sub = [e.detail, time].filter(Boolean).join(' · ');
-    const mi = e.food?.source === 'meal' && entryIngs(e) ? `<button class="mi-b" type="button" data-mi="${esc(e.id)}" aria-label="What's in ${esc(e.name)}">${icon('i-info')}</button>` : '';   // v114
+    const mi = hasIngs(e.food) && entryIngs(e) ? `<button class="mi-b" type="button" data-mi="${esc(e.id)}" aria-label="What's in ${esc(e.name)}">${icon('i-info')}</button>` : '';   // v114
     return `<div class="row${fresh.includes(e.id) ? ' row-in' : ''}" data-id="${esc(e.id)}"><span class="n">${esc(e.name)}${mi}${sub ? `<small>${esc(sub)}</small>` : ''}</span>
       <span class="c">${Math.round(e.kcal)}<small>kcal</small></span><span class="pill">${fmtG(e.pro)}g</span></div>`;
   };
@@ -1984,11 +1990,11 @@ function snapMealEntry(e) {
 }
 /* the ingredients of a logged meal, scaled to what was logged; null when they can't be shown exactly */
 function entryIngs(e) {
-  if (e?.food?.source !== 'meal' || !(e.qty > 0) || !(e.kcal >= 0)) return null;
+  if (!hasIngs(e?.food) || !(e.qty > 0) || !(e.kcal >= 0)) return null;
   let s = e.mi, live = false;
   if (!s) {
-    const m = mealOf(e.food); if (!m) return null;
-    const f = mealFood(m); if (!unitsFor(f).some(u => u.key === e.unit)) return null;
+    const m = ingMeal(e.food); if (!m) return null;
+    const f = m.idea ? ideaFoods().find(x => x.id === m.id) : mealFood(m);   // v138 if (!unitsFor(f).some(u => u.key === e.unit)) return null;
     if (Math.abs(calc(f, e.qty, e.unit).kcal - e.kcal) > Math.max(3, e.kcal * 0.03)) return null;   // changed since it was logged
     s = mealSnap(m, f); live = true;
   }
@@ -2062,7 +2068,7 @@ function openMealInfo(id, opts = {}) {
 }
 /* v116: a planned meal as an entry, so its ingredients show at the planned amount (null when it isn't a built meal with ingredients) */
 function planMealEntry(x) {
-  const f = freshFood(x.food); if (f?.source !== 'meal') return null;
+  const f = freshFood(x.food); if (!hasIngs(f)) return null;   // v138: or a home idea
   const v = planVal({ ...x, food: f });
   return { id: 'plan', name: f.name, food: f, qty: x.qty, unit: x.unit, kcal: v.kcal, pro: v.pro, detail: `${fmtQty(x.qty)} ${unitWord(f, x.unit, x.qty)}` };
 }
@@ -2150,8 +2156,8 @@ function ungroupEntry(id, d) {
 }
 /* The ingredients of a meal food at an amount, as editable amounts (null when it has none, or they can't be worked out exactly) */
 const adjRound = (q, u) => bigUnit(u) ? Math.max(1, Math.round(q)) : Math.round(q * 100) / 100;
-function adjBase(f, qty, unit) {
-  const m = mealOf(f); if (!m?.items?.length || !(qty > 0)) return null;
+function adjBase(f, qty, unit) {   // v138: a home idea too
+  const m = ingMeal(f); if (!m?.items?.length || !(qty > 0)) return null;
   const n = Math.max(1, m.servings || 1), u = unitsFor(f).find(x => x.key === unit);
   const frac = unit === 'serving' ? qty / n : m.cookedG > 0 && u?.g ? qty * u.g / m.cookedG : null; if (!(frac > 0)) return null;
   const items = m.items.filter(it => it.food && it.qty > 0 && unitsFor(it.food).some(x => x.key === it.unit)); if (items.length !== m.items.length) return null;
@@ -2159,7 +2165,7 @@ function adjBase(f, qty, unit) {
 }
 /* a logged entry can be changed from its meal only while it's still the meal as it is now (else it's copied exactly as logged) */
 function entryAdjBase(e) {
-  const m = mealOf(e.food); if (!m) return null;
+  const m = ingMeal(e.food); if (!m) return null;
   if (e.mi && JSON.stringify(e.mi) !== JSON.stringify(mealSnap(m, e.food))) return null;
   if (!e.mi && !m.one && !entryIngs(e)) return null;
   return adjBase(e.food, e.qty, e.unit);
@@ -6154,7 +6160,7 @@ function renderPlan() {
   const sum = `<div class="result" id="plSum"><div><span class="num">${kc(tot.kcal)}</span><small>kcal${pw}</small></div><div class="pro"><span class="num">${fmtG(tot.pro)}g</span><small>protein${pw}</small></div></div><p class="hint pl-target" id="plTarget">${T.pbDay ? `<b id="plPb">Paying back ${kc(T.pbDay.eff)} kcal.</b> ` : ''}${T.fday ? `<b id="plFree">✦ Free day${T.fday.extra > 0 ? '' : ', no limit'}.</b> ` : ''}${T.fday && !(T.fday.extra > 0) ? 'Planned on your usual range; add what you like. Targets' : 'Your targets'}: ${kc(T.calLo)}–${kc(T.calHi)} kcal and ${T.protein}g protein${ctx.isToday && ctx.done.length ? ', counting what you’ve logged' : ''}${later.length ? `, with room kept for ${names(later)}` : ''}.</p>`;
   const groups = SLOTS.map(([s, label]) => {
     if (ctx.done.includes(s)) { const g = ctx.es.filter(e => slotOf(e) === s), k = g.reduce((a, e) => a + e.kcal, 0), pr = g.reduce((a, e) => a + e.pro, 0);
-      const lr = g.map(e => `<div class="meal-row"><div class="item"><span class="nm">${esc(e.name)}${e.food?.source === 'meal' && entryIngs(e) ? `<button class="mi-b" type="button" data-pmu="${esc(e.id)}" aria-label="What's in ${esc(e.name)}">${icon('i-info')}</button>` : ''}<small>${esc(e.detail || '')}</small></span><span class="meta">${kc(e.kcal)} kcal · ${fmtG(e.pro)}g</span></div><button class="x" data-pu="${esc(e.id)}" aria-label="Take ${esc(e.name)} back out">${icon('i-x')}</button></div>`).join('');   // v95
+      const lr = g.map(e => `<div class="meal-row"><div class="item"><span class="nm">${esc(e.name)}${hasIngs(e.food) && entryIngs(e) ? `<button class="mi-b" type="button" data-pmu="${esc(e.id)}" aria-label="What's in ${esc(e.name)}">${icon('i-info')}</button>` : ''}<small>${esc(e.detail || '')}</small></span><span class="meta">${kc(e.kcal)} kcal · ${fmtG(e.pro)}g</span></div><button class="x" data-pu="${esc(e.id)}" aria-label="Take ${esc(e.name)} back out">${icon('i-x')}</button></div>`).join('');   // v95
       return `<div class="pl-slot pl-done" data-slot="${s}"><div class="mg-h"><span>${label}</span><span class="mg-t">Logged ✓ · ${kc(k)} kcal · ${fmtG(pr)}g</span></div><div class="list pl-logged">${lr}</div></div>`; }
     if (!ctx.avail.includes(s)) return '';
     if (later.includes(s)) { const r = room[s], lab = label.toLowerCase();
@@ -6687,6 +6693,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 138, d: '2026-12-09', items: ['Ideas Cut Log suggests (like Steak and potatoes in Plan my day) now have the ⓘ too: tap it to see each ingredient with its calories and protein, and change them just for that plan if you like.'] },
   { v: 137, d: '2026-12-03', items: ['Send a Cut Log link now waits until the short link is ready (it says Making a short link… for a moment), so a long link that Messages cuts off isn\'t sent by mistake.'] },
   { v: 136, d: '2026-12-03', items: ['Meal links are now short, so they arrive whole in Messages and any other app. When you\'re signed in, sharing saves the recipe with your Cut Log account and the link just points to it. The person opening it needs to be signed in to Cut Log too. Signed out, you still get the long link as before.'] },
   { v: 135, d: '2026-12-03', items: ['Shared meal links now arrive whole when sent in Messages. Before, Messages cut them off partway, so they opened Cut Log without the meal. A link sent before this update may have been cut off too: ask for it to be shared again.'] },

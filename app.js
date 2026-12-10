@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '138';
+const APP_V = '139';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -1674,8 +1674,9 @@ async function startLiveScan() {
 
 /* ---------- photo input ---------- */
 let photoCb = null;
-function pickPhoto(cb) { photoCb = cb; $('photoIn').value = ''; $('photoIn').click(); }
-$('photoIn').onchange = () => { const f = $('photoIn').files[0]; if (f && photoCb) photoCb(f); };
+// v139: lib = true opens the photo library (#photoLib has no capture, so iPhone offers Photo Library); otherwise the camera
+function pickPhoto(cb, lib) { photoCb = cb; const el = $(lib ? 'photoLib' : 'photoIn'); el.value = ''; el.click(); }
+['photoIn', 'photoLib'].forEach(id => { $(id).onchange = () => { const f = $(id).files[0]; if (f && photoCb) photoCb(f); }; });
 
 /* ---------- label photo (on-device text reading) ---------- */
 async function prepImage(file) {
@@ -1735,9 +1736,12 @@ function openLabel(barcode) {
   openSheet('Snap the label', `
     <p class="hint">Take a clear, straight-on photo of the Nutrition Facts table in good light. The reading happens on your phone and takes a few seconds. The first time, it downloads a small reader.</p>
     <button class="btn" id="takeLabel">Take photo</button>
+    <button class="btn ghost" id="pickLabel">Choose from Photos</button>
+    <p class="hint" id="pickLabelHint">No box? Look up the product's nutrition label online, take a screenshot, then choose it here.</p>
     <button class="btn ghost" id="typeLabel">Type the numbers instead</button>
     <div id="labelOut"></div>`);
   $('takeLabel').onclick = () => pickPhoto(file => runOcr(file, barcode));
+  $('pickLabel').onclick = () => pickPhoto(file => runOcr(file, barcode), true);   // v139: a photo or screenshot already on the phone
   $('typeLabel').onclick = () => { $('labelOut').innerHTML = ''; labelForm($('labelOut'), {}, '', barcode); };
 }
 async function runOcr(file, barcode) {
@@ -4337,7 +4341,7 @@ const GUIDE = [
       'After each update, <b>What\'s new</b> shows once. Every update is listed in You → Help → What\'s new.')}`, 'i-flag', 'Three things to do first'],
   ['Log your food', `<p class="g-lead">Tap one of the buttons on Today.</p>
     ${gStep('<b>Scan barcode</b> for packaged food.',
-      '<b>Snap label</b>: take a photo of the Nutrition Facts table, then check the numbers before saving.',
+      '<b>Snap label</b>: take a photo of the Nutrition Facts table, or <b>Choose from Photos</b> for a screenshot, then check the numbers before saving.',
       '<b>Search</b> for anything else: everyday foods, Nigerian and Canadian dishes, foods you\'ve saved, or packaged foods online.',
       '<b>My meals</b> for meals you\'ve saved.')}
     ${gTip('Nothing fits? In Search, use <b>Enter a food by hand</b>, or <b>Quick add</b> for just calories and protein (good for a sample or a meal out).')}
@@ -6693,6 +6697,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 139, d: '2026-12-10', items: ['Snap label has a new Choose from Photos button. No box to hand? Find the product\'s nutrition label online, take a screenshot, and choose it. Cut Log reads the numbers the same way, and you check them before saving.'] },
   { v: 138, d: '2026-12-09', items: ['Ideas Cut Log suggests (like Steak and potatoes in Plan my day) now have the ⓘ too: tap it to see each ingredient with its calories and protein, and change them just for that plan if you like.'] },
   { v: 137, d: '2026-12-03', items: ['Send a Cut Log link now waits until the short link is ready (it says Making a short link… for a moment), so a long link that Messages cuts off isn\'t sent by mistake.'] },
   { v: 136, d: '2026-12-03', items: ['Meal links are now short, so they arrive whole in Messages and any other app. When you\'re signed in, sharing saves the recipe with your Cut Log account and the link just points to it. The person opening it needs to be signed in to Cut Log too. Signed out, you still get the long link as before.'] },

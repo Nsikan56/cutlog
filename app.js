@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '139';
+const APP_V = '140';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -413,6 +413,15 @@ function entryMac(e) {
   return null;
 }
 const itemMac = it => it.food ? entryMac({ food: it.food, qty: it.qty, unit: it.unit, kcal: calc(it.food, it.qty, it.unit).kcal }) : null;
+/* v140: "P9 · C48 · F6" under a row's calories (Kan, 10 Dec 2026, with a screenshot of food rows showing it: logged meals, Plan my day
+   and My meals). Protein as the app shows it everywhere (fmtG); carbs and fat in whole grams from entryMac, a dash when unknown
+   (unknown is not zero). Worked out when shown, nothing stored. */
+function pcfHtml(pro, mac) {
+  const c = mac && mac.carb != null ? Math.round(mac.carb) : null, f = mac && mac.fat != null ? Math.round(mac.fat) : null, p = fmtG(pro || 0);
+  const say = `${p}g protein, ${c == null ? 'carbs not known' : `${c}g carbs`}, ${f == null ? 'fat not known' : `${f}g fat`}`;
+  return `<span class="pcf" role="img" aria-label="${say}" title="${say}"><b class="pcf-p">P</b>${p}<i>·</i><b class="pcf-c">C</b>${c ?? '–'}<i>·</i><b class="pcf-f">F</b>${f ?? '–'}</span>`;
+}
+const entryPcf = e => pcfHtml(e.pro, entryMac(e));
 /* carbs, fat and protein (from the same foods, so the shares add up) for a day, and how many foods that covers */
 /* v85: totals only mean something when the foods with carb data make up most of the day. Kan's first v84 day showed "0g carbs"
    and a 79% protein split from one food (119 of about 2,100 kcal). Below MAC_COVER of the day's calories, it says so instead. */
@@ -536,7 +545,7 @@ function renderRows() {
     const sub = [e.detail, time].filter(Boolean).join(' · ');
     const mi = hasIngs(e.food) && entryIngs(e) ? `<button class="mi-b" type="button" data-mi="${esc(e.id)}" aria-label="What's in ${esc(e.name)}">${icon('i-info')}</button>` : '';   // v114
     return `<div class="row${fresh.includes(e.id) ? ' row-in' : ''}" data-id="${esc(e.id)}"><span class="n">${esc(e.name)}${mi}${sub ? `<small>${esc(sub)}</small>` : ''}</span>
-      <span class="c">${Math.round(e.kcal)}<small>kcal</small></span><span class="pill">${fmtG(e.pro)}g</span></div>`;
+      <span class="c">${Math.round(e.kcal)}<small>kcal</small></span><span class="pill">${fmtG(e.pro)}g</span>${entryPcf(e)}</div>`;
   };
   r.innerHTML = SLOTS.map(([k, label]) => {
     const g = es.filter(e => slotOf(e) === k); if (!g.length) return '';
@@ -2115,7 +2124,7 @@ function openGroup(slot) {
   let save = false;
   openSheet(`Group ${lab}`, `
     <p class="hint" id="grHint">Pick what goes together and give it a name. It becomes one line on ${d === todayIso() ? 'today' : 'that day'}, with its ingredients under the <b>ⓘ</b>.</p>
-    <div class="list gr-list" id="grList">${es.map(e => `<button type="button" class="item gr-i" data-gr="${esc(e.id)}" aria-pressed="true"><i class="gr-c" aria-hidden="true"></i><span class="nm">${esc(e.name)}<small>${esc(e.detail || '')}</small></span><span class="meta">${kc(e.kcal)} kcal · ${fmtG(e.pro)}g</span></button>`).join('')}</div>
+    <div class="list gr-list" id="grList">${es.map(e => `<button type="button" class="item gr-i" data-gr="${esc(e.id)}" aria-pressed="true"><i class="gr-c" aria-hidden="true"></i><span class="nm">${esc(e.name)}<small>${esc(e.detail || '')}</small></span><span class="meta">${kc(e.kcal)} kcal${entryPcf(e)}</span></button>`).join('')}</div>
     <label>Name<input id="grName" maxlength="60" placeholder="Like Protein pancakes" autocomplete="off"></label>
     <div class="nt-row gr-sw"><span class="nt-t"><b>Save to My meals</b><small id="grSwT"></small></span><button class="nt-sw" id="grSave" type="button" role="switch" aria-checked="false" aria-label="Save to My meals"></button></div>
     <p class="hint" id="grSum"></p>
@@ -2322,7 +2331,7 @@ function openMeals(org) {
     ${many ? `<div class="ml-h"><span class="ml-n">${org ? 'Drag a meal by its handle' : `${S.meals.length} meals`}</span><button class="pl-btn" id="mOrg" type="button" aria-pressed="${org}">${org ? 'Done' : 'Organize'}</button></div>` : ''}
     <div class="list${org ? ' ml-org' : ''}" id="mealList">${S.meals.length ? S.meals.map((m, i) => `<div class="meal-row" data-mi="${i}">
         <button class="item" data-m="${i}"${org ? ' tabindex="-1"' : ''}><span class="nm">${esc(m.name)}<small>${m.items?.length ? `${m.items.length} ingredient${m.items.length > 1 ? 's' : ''}${m.servings > 1 ? ` · makes ${m.servings}` : ''}${m.cookedG ? ` · weighed ${Math.round(m.cookedG).toLocaleString()} g` : ''}` : 'quick meal'}</small></span>
-        <span class="meta">${m.kcal} kcal · ${m.pro}g</span></button>
+        <span class="meta">${m.kcal} kcal${(mf => pcfHtml(m.pro, mf.carbServ != null ? { carb: mf.carbServ, fat: mf.fatServ } : null))(mealFood(m))}</span></button>
         ${org ? `<button class="ml-grip" data-grip="${i}" type="button" aria-label="Move ${esc(m.name)}. Use the up and down arrow keys.">${icon('i-grip')}</button>`
           : `<button class="edit" data-edit="${i}" aria-label="Edit ${esc(m.name)}">Edit</button>`}</div>`).join('') : '<p class="empty">No saved meals yet. Build one from the foods you cook with.</p>'}</div>
     ${org ? '<p class="hint" id="mOrgHint">Hold the handle and drag a meal up or down. The new order is saved as you go and shows wherever you pick a meal.</p>'
@@ -2466,7 +2475,7 @@ function openMealEditor(d) {
     <h3>Ingredients</h3>
     <div class="list" id="ingList">${hasItems ? d.items.map((it, i) => `<div class="meal-row">
         <button class="item" data-ing="${i}"><span class="nm">${esc(it.food.name)}<small>${fmtQty(it.qty)} ${esc(unitWord(it.food, it.unit, it.qty))}</small></span>
-        <span class="meta">${Math.round(calc(it.food, it.qty, it.unit).kcal)} kcal</span></button>
+        <span class="meta">${(v => `${Math.round(v.kcal)} kcal${pcfHtml(v.pro, itemMac(it))}`)(calc(it.food, it.qty, it.unit))}</span></button>
         <button class="x" data-rm="${i}" aria-label="Remove ${esc(it.food.name)}">${icon('i-x')}</button></div>`).join('') : '<p class="empty">Add what goes into it, like 200 g ground chicken and 2 sweet potatoes.</p>'}</div>
     <button class="btn ghost" id="addIng">+ Add ingredient</button>
     ${es.length && !hasItems ? `<button class="btn ghost" id="fromDay">Use everything logged ${day === todayIso() ? 'today' : 'this day'}</button>` : ''}
@@ -4368,7 +4377,7 @@ const GUIDE = [
       '<b>What fits</b> suggests foods that fit what\'s left. It <b>learns</b> what you pick, and now and then shows a <b>New</b> idea. Swipe to <b>More ideas</b> for meals to make at home and McDonald\'s, Tim Hortons and Subway picks.',
       '<b>This week</b> shows whether you\'re under or over for the week so far, and how much you can eat today.')}
     ${gTip('A <b>protein nudge</b> shows up if protein falls behind your calories. It goes away once you catch up.')}
-    ${gMore('The greeting at the top sometimes turns into a line about your next meal, like <b>Shake for breakfast?</b> Tap it to log that food at your usual amount.',
+    ${gMore('Under each food\'s calories, <b>P · C · F</b> is its protein, carbs and fat in grams. A dash means that food has no carb or fat numbers yet. Plan my day and My meals show it too.', 'The greeting at the top sometimes turns into a line about your next meal, like <b>Shake for breakfast?</b> Tap it to log that food at your usual amount.',
       'This week only counts days you logged; days with nothing logged are named underneath. Tap it, then <b>See past weeks and months</b>, for a calendar of every day.',
       '<b>More nutrients</b>, under your food list, shows your carbs and fat and how your calories split. There\'s no carb target: with calories and protein set, carbs and fat are what\'s left. Totals show once most of the day has carb data. Foods missing data are listed there; tap one to add the number from its label (scanned foods fill in by themselves).',
       'Fibre works the same way. Foods without fibre data aren\'t counted, so it says \"at least\". A meal counts the ingredients that have it.',
@@ -6073,7 +6082,7 @@ function openPlanPick(s) {
   const meals = S.meals.map(mealFood), grouped = groupedLately(), own = c.list.filter(x => !x.idea && x.food.source !== 'meal').sort((a, b) => (b.slots.includes(s) - a.slots.includes(s)) || b.freq - a.freq);
   const ideas = c.list.filter(x => x.idea).sort((a, b) => b.slots.includes(s) - a.slots.includes(s));
   const PK = [];
-  const row = (f, qty, unit, sub) => { PK.push({ f, qty, unit }); const v = calc(f, qty, unit); return `<button class="item" data-pk2="${PK.length - 1}"><span class="nm">${esc(f.name)}<small>${esc(sub)}</small>${avBadge(f)}</span><span class="meta">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g</span></button>`; };
+  const row = (f, qty, unit, sub) => { PK.push({ f, qty, unit }); const v = calc(f, qty, unit); return `<button class="item" data-pk2="${PK.length - 1}"><span class="nm">${esc(f.name)}<small>${esc(sub)}</small>${avBadge(f)}</span><span class="meta">${kc(v.kcal)} kcal${pcfHtml(v.pro, entryMac({ food: f, qty, unit, kcal: v.kcal }))}</span></button>`; };
   openSheet(`Add to ${label}`, `<p class="hint">It’s added to your ${label}, and ${label} is locked so Shuffle leaves it alone. The rest of the day is re-planned around it.</p>
     ${meals.length ? `<h3>Your meals</h3><div class="list">${meals.map(f => row(f, 1, 'serving', '1 serving')).join('')}</div>` : ''}
     ${grouped.length ? `<h3>Grouped lately</h3><div class="list" id="plGrouped">${grouped.map(f => row(f, 1, 'serving', `1 serving · ${f.grp} foods`)).join('')}</div>` : ''}
@@ -6164,7 +6173,7 @@ function renderPlan() {
   const sum = `<div class="result" id="plSum"><div><span class="num">${kc(tot.kcal)}</span><small>kcal${pw}</small></div><div class="pro"><span class="num">${fmtG(tot.pro)}g</span><small>protein${pw}</small></div></div><p class="hint pl-target" id="plTarget">${T.pbDay ? `<b id="plPb">Paying back ${kc(T.pbDay.eff)} kcal.</b> ` : ''}${T.fday ? `<b id="plFree">✦ Free day${T.fday.extra > 0 ? '' : ', no limit'}.</b> ` : ''}${T.fday && !(T.fday.extra > 0) ? 'Planned on your usual range; add what you like. Targets' : 'Your targets'}: ${kc(T.calLo)}–${kc(T.calHi)} kcal and ${T.protein}g protein${ctx.isToday && ctx.done.length ? ', counting what you’ve logged' : ''}${later.length ? `, with room kept for ${names(later)}` : ''}.</p>`;
   const groups = SLOTS.map(([s, label]) => {
     if (ctx.done.includes(s)) { const g = ctx.es.filter(e => slotOf(e) === s), k = g.reduce((a, e) => a + e.kcal, 0), pr = g.reduce((a, e) => a + e.pro, 0);
-      const lr = g.map(e => `<div class="meal-row"><div class="item"><span class="nm">${esc(e.name)}${hasIngs(e.food) && entryIngs(e) ? `<button class="mi-b" type="button" data-pmu="${esc(e.id)}" aria-label="What's in ${esc(e.name)}">${icon('i-info')}</button>` : ''}<small>${esc(e.detail || '')}</small></span><span class="meta">${kc(e.kcal)} kcal · ${fmtG(e.pro)}g</span></div><button class="x" data-pu="${esc(e.id)}" aria-label="Take ${esc(e.name)} back out">${icon('i-x')}</button></div>`).join('');   // v95
+      const lr = g.map(e => `<div class="meal-row"><div class="item"><span class="nm">${esc(e.name)}${hasIngs(e.food) && entryIngs(e) ? `<button class="mi-b" type="button" data-pmu="${esc(e.id)}" aria-label="What's in ${esc(e.name)}">${icon('i-info')}</button>` : ''}<small>${esc(e.detail || '')}</small></span><span class="meta">${kc(e.kcal)} kcal${entryPcf(e)}</span></div><button class="x" data-pu="${esc(e.id)}" aria-label="Take ${esc(e.name)} back out">${icon('i-x')}</button></div>`).join('');   // v95
       return `<div class="pl-slot pl-done" data-slot="${s}"><div class="mg-h"><span>${label}</span><span class="mg-t">Logged ✓ · ${kc(k)} kcal · ${fmtG(pr)}g</span></div><div class="list pl-logged">${lr}</div></div>`; }
     if (!ctx.avail.includes(s)) return '';
     if (later.includes(s)) { const r = room[s], lab = label.toLowerCase();
@@ -6177,7 +6186,7 @@ function renderPlan() {
     const isLate = ctx.late.includes(s);   // v102
     const lock = !isLate && g.every(x => x.lock), v = g.reduce((a, x) => { const y = planVal(x); return { kcal: a.kcal + y.kcal, pro: a.pro + y.pro }; }, { kcal: 0, pro: 0 });
     const rows = g.map(x => { const y = planVal(x), amt = `${fmtQty(x.qty)} ${unitWord(x.food, x.unit, x.qty)}${x.oil ? ` · ${OIL[x.oil].d}` : ''}`;
-      const btn = `<button class="item" data-pi="${x.i}" aria-label="${esc(x.food.name)}, ${esc(amt)}. Tap to change it"><span class="nm">${esc(x.food.name)}${(pe => pe && entryIngs(pe) ? `<span class="mi-b" role="button" tabindex="0" data-pmp="${x.i}" aria-label="What's in ${esc(x.food.name)}">${icon('i-info')}</span>` : '')(planMealEntry(x))}${x.idea ? '<i class="pl-tag">Idea</i>' : ''}<small>${esc(amt)}</small>${avBadge(x.food)}</span><span class="meta">${kc(y.kcal)} kcal · ${fmtG(y.pro)}g</span></button>`;
+      const btn = `<button class="item" data-pi="${x.i}" aria-label="${esc(x.food.name)}, ${esc(amt)}. Tap to change it"><span class="nm">${esc(x.food.name)}${(pe => pe && entryIngs(pe) ? `<span class="mi-b" role="button" tabindex="0" data-pmp="${x.i}" aria-label="What's in ${esc(x.food.name)}">${icon('i-info')}</span>` : '')(planMealEntry(x))}${x.idea ? '<i class="pl-tag">Idea</i>' : ''}<small>${esc(amt)}</small>${avBadge(x.food)}</span><span class="meta">${kc(y.kcal)} kcal${pcfHtml(y.pro, entryMac({ food: x.food, qty: x.qty, unit: x.unit, kcal: y.kcal, oil: x.oil }))}</span></button>`;
       return `<div class="meal-row">${btn}<button class="x" data-px="${x.i}" aria-label="Take ${esc(x.food.name)} out">${icon('i-x')}</button></div>`; }).join('');   // v112: every food, suggested or chosen
     if (isLate) return `<div class="pl-slot pl-late" data-slot="${s}"><div class="mg-h"><span>${label}<i class="pl-tag">Late</i></span><span class="mg-t">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g</span></div><p class="hint pl-room" id="plLate-${s}">Past your usual ${label.toLowerCase()} time, so it stays as planned. Still having it? Log it when you do. If not, skip it and the rest is re-planned.</p><div class="list">${rows}</div>`
       + `<button class="btn ghost pl-log" data-pl="${s}">Log ${label.toLowerCase()} · ${kc(v.kcal)} kcal</button><div class="pl-acts"><button class="linkbtn" data-psk="${s}">Skip ${label.toLowerCase()}</button></div></div>`;
@@ -6697,6 +6706,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 140, d: '2026-12-10', items: ['Every food on Today, in Plan my day and in My meals now shows its protein, carbs and fat under the calories, like P 32 · C 48 · F 6. A dash means that food has no carb or fat numbers yet.'] },
   { v: 139, d: '2026-12-10', items: ['Snap label has a new Choose from Photos button. No box to hand? Find the product\'s nutrition label online, take a screenshot, and choose it. Cut Log reads the numbers the same way, and you check them before saving.'] },
   { v: 138, d: '2026-12-09', items: ['Ideas Cut Log suggests (like Steak and potatoes in Plan my day) now have the ⓘ too: tap it to see each ingredient with its calories and protein, and change them just for that plan if you like.'] },
   { v: 137, d: '2026-12-03', items: ['Send a Cut Log link now waits until the short link is ready (it says Making a short link… for a moment), so a long link that Messages cuts off isn\'t sent by mistake.'] },

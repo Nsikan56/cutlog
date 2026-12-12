@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '140';
+const APP_V = '141';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -1071,12 +1071,22 @@ function setY(y, animate) {
   app.style.transformOrigin = `50% ${$('scroller').scrollTop + innerHeight / 2}px`;
   app.style.transform = p > 0.001 ? `scale(${1 - 0.04 * p})` : '';
 }
+/* v141: a Back arrow beside the panel's title (Kan, 11 Dec, with a screenshot of How much?: "we need a back button"). How much?
+   gets opts.back = {label, fn} from the screen that opened it (search with your words and results, the scanner, My meals,
+   More ideas, Plan my day, its Add food list, the meal builder, a saved food) and keeps it through its own redraws
+   (Raw/Cooked, Fix them, Change ingredients). Opened from Today (a row, What fits, the greeting) it has nowhere to go back to. */
+function sheetBackTo(b) {
+  const el = $('sheetBack'); if (!b) return;
+  el.hidden = false; el.setAttribute('aria-label', b.label || 'Back'); el.title = b.label || 'Back';
+  el.onclick = () => { haptic(); b.fn(); };
+}
 function openSheet(title, html, cleanup) {
   if (onSheetClose) { try { onSheetClose(); } catch (e) {} }
   clearTimeout(SH.hideTimer);
   const swapping = SH.open;
   const h0 = swapping ? sheetEl.getBoundingClientRect().height : 0;   // v54: measured before the typing lock below is cleared
   sheetBody.onclick = null; sheetEl.style.minHeight = '';
+  $('sheetBack').hidden = true; $('sheetBack').onclick = null;   // v141: a panel shows Back only when it says where to (sheetBackTo)
   $('sheetTitle').textContent = title;
   sheetBody.innerHTML = html;
   if (swapping) { replay(sheetBody, 'swap-in'); replay($('sheetTitle'), 'swap-in'); glideSheet(h0); }
@@ -1226,6 +1236,7 @@ function openAmount(f, preset, opts = {}) {
   const canAdd = !picking && isSubItem(f);                                   // v75: sauce and cheese on Subway subs and salads
   let adds = canAdd ? cleanAdds(f, preset?.adds) : [];
   if (opts.slot) slot = opts.slot;
+  const goBack = opts.back || null;
   openSheet(editing ? 'Edit entry' : 'How much?', `
     <div class="food-head" id="aFood" data-id="${esc(f.id)}"><button type="button" class="pin" id="aPin" aria-pressed="${isPinned(f.cookOf || f.id)}" aria-label="Pin this food">★</button><strong>${esc(f.name)}</strong><span>${esc([f.brand, perLine(f)].filter(Boolean).join(' · '))}</span><span class="ns-row" id="aNs">${nsBadge(f, true)}</span></div>${avoidHtml(f)}
     ${twin ? `<div class="seg2 st" id="aState" role="group" aria-label="Weighed raw or cooked">${[base, twin].sort((a, b) => stateOf(a) === 'cooked' ? 1 : stateOf(b) === 'cooked' ? -1 : 0).map(x => `<button type="button" data-st="${esc(x.name)}" aria-pressed="${x.name === base.name}">${stateOf(x) === 'dry' ? 'Dry weight' : stateOf(x) === 'raw' ? 'Raw weight' : 'Cooked'}</button>`).join('')}</div>
@@ -1262,6 +1273,7 @@ function openAmount(f, preset, opts = {}) {
     ${f.source === 'idea' && !picking && !editing ? '<button class="btn ghost" id="aIdeaMeal">Save as one of my meals</button>' : ''}
     ${NOT_SAVED.includes(f.source) && !f.cookOf ? '' : '<button class="btn ghost" id="aFix">Numbers look wrong? Fix them</button>'}
     ${editing ? '<button class="btn ghost" id="aMove">Move to another day</button><button class="btn danger" id="aDel">Remove from log</button>' : ''}`);
+  sheetBackTo(goBack);   // v141
   const upd = () => {
     const v = calc(f, parseFloat($('aQty').value), unit);
     if (oil && v.kcal > 0) v.kcal += OIL[oil].k;
@@ -1359,6 +1371,7 @@ function openAmount(f, preset, opts = {}) {
       const pg = pk.servingG || null, pp = pk.kcalServ != null ? { kcal: pk.kcalServ, pro: pk.proServ } : pg ? { kcal: pk.kcal100 * pg / 100, pro: (pk.pro100 || 0) * pg / 100 } : { kcal: pk.kcal100, pro: pk.pro100 };
       openSheet('Fix the numbers', `<p class="hint">Enter what the package label says for one serving (the raw or dry numbers). Cooked is worked out from them.</p><div id="labelOut"></div>`);
       labelForm($('labelOut'), { kcal: Math.round(pp.kcal), pro: r1(pp.pro || 0), fib: fibPerServ(pk, pg), ...macPerServ(pk, pg), servingG: pg || (pk.kcalServ == null ? 100 : null) }, '', pk.barcode || null, pk.name, pk.id, { ...was, cooked: true, src: pk });
+      sheetBackTo({ label: 'Back to How much?', fn: () => openAmount(f, was.preset, { ...was.opts, asIs: true }) });   // v141
       return;
     }
     const g = f.servingG || null;
@@ -1366,6 +1379,7 @@ function openAmount(f, preset, opts = {}) {
       : g ? { kcal: f.kcal100 * g / 100, pro: (f.pro100 || 0) * g / 100 } : { kcal: f.kcal100, pro: f.pro100 };
     openSheet('Fix the numbers', `<p class="hint">Enter what the label says for one serving. The app will use your numbers for this food from now on.</p><div id="labelOut"></div>`);
     labelForm($('labelOut'), { kcal: Math.round(per.kcal), pro: r1(per.pro || 0), fib: fibPerServ(f, g), ...macPerServ(f, g), servingG: g || (f.kcalServ == null ? 100 : null) }, '', f.barcode || null, f.name, f.id, { ...was, src: f });
+    sheetBackTo({ label: 'Back to How much?', fn: () => openAmount(f, was.preset, { ...was.opts, asIs: true }) });   // v141
   };
   if ($('aAdj')) $('aAdj').onclick = () => {     // v127: a meal's ingredients changed for this time only (the saved meal stays the same)
     const q = parseFloat($('aQty').value);
@@ -1603,6 +1617,7 @@ async function decodeBarcode(input) {
   const ok = r.find(b => b.isValid && b.text);
   return ok ? ok.text : null;
 }
+let SCAN_SKIP = { code: null, until: 0 };   // v141: after Back to the scanner, the camera ignores that same barcode for a few seconds (it's usually still in front of it)
 async function handleCode(code) {
   const vw = document.querySelector('.video-wrap');
   scan.stop = true;                               // no more reads while the flash plays
@@ -1611,7 +1626,7 @@ async function handleCode(code) {
   if (navigator.vibrate) navigator.vibrate(50);
   $('sheetBody').innerHTML = `<div class="loading"><div class="spinner"></div>Looking up ${esc(code)}…</div>`;
   const r = await lookupBarcode(code);
-  if (r.food) { openAmount(r.food, S.recent.find(x => x.food.id === r.food.id)); return; }
+  if (r.food) { openAmount(r.food, S.recent.find(x => x.food.id === r.food.id), { back: { label: 'Back to the scanner', fn: () => { SCAN_SKIP = { code, until: Date.now() + 4000 }; openScan(); } } }); return; }
   const why = r.offline ? "Couldn't reach the food database. Check your connection."
     : r.found ? `Found "${esc(r.name)}" but it has no nutrition data yet.`
     : "This barcode isn't in the free database yet.";
@@ -1673,7 +1688,7 @@ async function startLiveScan() {
       x.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
       try {
         const t = await decodeBarcode(x.getImageData(0, 0, c.width, c.height));
-        if (t) { hits[t] = (hits[t] || 0) + 1; if (hits[t] >= 2) { handleCode(t); return; } }   // two matching reads = no misreads
+        if (t && !(SCAN_SKIP.code === t && Date.now() < SCAN_SKIP.until)) { hits[t] = (hits[t] || 0) + 1; if (hits[t] >= 2) { handleCode(t); return; } }   // v141: not the code you just came back from   // two matching reads = no misreads
       } catch (e) {}
     }
     scan.timer = setTimeout(tick, 40);
@@ -1877,7 +1892,8 @@ function listHtml(items) {
   return items.map((it, i) => `<button class="item" data-i="${i}"><span class="nm">${isPinned(it.f.cookOf || it.f.id) ? '<i class="pin-dot" aria-label="Pinned">★</i>' : ''}${esc(it.f.name)}${it.f.brand ? `<small>${esc(it.f.brand)}</small>` : ''}${ppBadge(it.f)}${avBadge(it.f)}</span>
     ${nsBadge(it.f)}<span class="meta">${esc(it.meta || (it.f.kcal100 != null ? Math.round(it.f.kcal100) + ' kcal/100g' : Math.round(it.f.kcalServ) + ' kcal/serv'))}</span></button>`).join('');
 }
-function openSearch() {
+function openSearch(st) {   // v141: st = what the search showed when a food was opened (Back from How much? brings it back)
+  if (!st || st.q == null) st = null;
   openSheet(pick ? (pick.title || 'Add an ingredient') : 'Search foods', `
     ${pick ? '<button class="btn ghost" id="pickScan">Scan a barcode instead</button>' : ''}
     ${pick?.back ? '<button class="btn ghost" id="pickBack">Back</button>' : ''}
@@ -1913,8 +1929,12 @@ function openSearch() {
       $('online').hidden = false;
     }
   };
-  $('results').onclick = e => { const b = e.target.closest('[data-i]'); if (b) { const it = items[+b.dataset.i]; openAmount(it.f, it.preset); } };
-  $('q').oninput = () => { holdSheetHeight(); show(); }; show();
+  $('results').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const it = items[+b.dataset.i];
+    const was = { q: $('q').value, items, html: $('results').innerHTML, onl: !$('online').hidden, top: sheetBody.scrollTop };
+    openAmount(it.f, it.preset, { back: { label: 'Back to search', fn: () => openSearch(was) } }); };
+  $('q').oninput = () => { holdSheetHeight(); show(); };
+  if (st) { $('q').value = st.q; items = st.items; $('results').innerHTML = st.html; $('online').hidden = !st.onl; requestAnimationFrame(() => { sheetBody.scrollTop = st.top; }); }
+  else show();
   $('online').onclick = async () => {
     const q = $('q').value.trim(); if (!q) return;
     holdSheetHeight();
@@ -2046,6 +2066,7 @@ function openMealInfo(id, opts = {}) {
     ${shareable ? '<button class="btn ghost" id="miShare">Share this meal</button>' : ''}
     ${opts.back ? '<button class="btn ghost" id="miBack">Back to Plan my day</button>' : ''}`);
   if ($('miBack')) $('miBack').onclick = () => { haptic(); opts.back(); };
+  if (opts.back) sheetBackTo({ label: 'Back to Plan my day', fn: opts.back });   // v141: the same Back beside the title
   if ($('miShare')) $('miShare').onclick = () => { haptic(); openShareMeal(shareable, { label: 'Back to ingredients', fn: () => openMealInfo(id, opts) }); };   // v133: the whole recipe
   /* v127b (Kan, 23 Nov: "What I want is being able to adjust the ingredients" in Plan my day): Change ingredients right here, for this
      planned meal (only the plan changes) or this logged entry (only that entry changes); the saved meal stays the same */
@@ -2360,8 +2381,8 @@ function openMeals(org) {
       else openMealEditor(fresh());
       return; }
     const b = e.target.closest('[data-m]'); if (!b) return;
-    const m = S.meals[+b.dataset.m];
-    openAmount(mealFood(m), { qty: 1, unit: 'serving' });
+    const m = S.meals[+b.dataset.m], top = sheetBody.scrollTop;
+    openAmount(mealFood(m), { qty: 1, unit: 'serving' }, { back: { label: 'Back to My meals', fn: () => { openMeals(); requestAnimationFrame(() => { sheetBody.scrollTop = top; }); } } });
   };
   $('newMeal').onclick = () => openMealEditor({ id: null, name: '', servings: 1, items: [], kcal: '', pro: '' });
   $('mShared').onclick = () => { haptic(); openAddShared(); };   // v133
@@ -2518,7 +2539,7 @@ function openMealEditor(d) {
     keep(); const i = +b.dataset.ing, it = d.items[i];
     pick = { label: 'Update ingredient', onDone: (f, q, u) => { draft = d; const prev = d.items.slice(); d.touched = true; d.items[i] = { food: f, qty: q, unit: u }; back();
       if (q !== it.qty || u !== it.unit || f.id !== it.food.id) undoIng(`${f.name}: now ${fmtQty(q)} ${unitWord(f, u, q)}`, prev); } };
-    openAmount(it.food, { qty: it.qty, unit: it.unit });
+    openAmount(it.food, { qty: it.qty, unit: it.unit }, { back: { label: 'Back to the meal', fn: () => { pick = null; draft = d; back(); } } });   // v141
   };
   if ($('fromDay')) $('fromDay').onclick = () => {
     keep();
@@ -4367,7 +4388,7 @@ const GUIDE = [
       'Chicken, rice, pasta and other staples have a <b>Raw weight / Cooked</b> switch: pick how it was when you weighed it.',
       'Tap <b>Add</b>. Made a mistake? Tap <b>Undo</b> on the message that pops up.')}
     ${gTip('<b>Usual</b> shows the amounts you log most for that food. One tap fills one in.')}
-    ${gMore('Cooked it yourself? <b>Cooked with oil or butter?</b> adds the oil. Oil is the most common hidden source of calories.',
+    ${gMore('Opened a food by mistake? The <b>‹</b> beside the title takes you back to where you were, with your search still there.', 'Cooked it yourself? <b>Cooked with oil or butter?</b> adds the oil. Oil is the most common hidden source of calories.',
       'Dishes come in <b>small, regular and large</b> plates or bowls, with a picture guide.',
       'More hand sizes: a <b>cupped hand</b> of snacks, a <b>thumb</b> of oil or peanut butter.',
       'Your own foods get the switch by themselves when the name says what they are, in English or French: chicken, turkey, beef, pork, lamb, goat, any fish (whiting, hake, cod, tilapia, salmon, trout…), shrimp, rice, pasta, noodles, oats, quinoa, couscous, lentils, chickpeas and dry beans. The label numbers are for raw or dry food, and Cooked works out the rest.',
@@ -5386,7 +5407,7 @@ function openMoreIdeas() {
     const t = e.target.closest('[data-mt]'), c = e.target.closest('[data-mc]'), it = e.target.closest('[data-mi]');
     if (t) { MI.tab = t.dataset.mt; haptic(); renderMoreIdeas(); return; }
     if (c) { MI.chain = c.dataset.mc; haptic(); renderMoreIdeas(); return; }
-    if (it) { const f = [...ideaFoods(), ...CHAIN_FOODS].find(x => x.id === it.dataset.mi); if (f) openAmount(f, { qty: 1, unit: 'serving' }); }
+    if (it) { const f = [...ideaFoods(), ...CHAIN_FOODS].find(x => x.id === it.dataset.mi); if (f) openAmount(f, { qty: 1, unit: 'serving' }, { back: { label: 'Back to More ideas', fn: openMoreIdeas } }); }
   };
 }
 function renderMoreIdeas() {
@@ -6068,7 +6089,7 @@ function planItemEdit(d, i, x) {
       const e = addEntry(f.name, v.kcal, v.pro, detail, { food: f, qty: q, unit: u, fib: v.fib, oil }, x.slot), nd = day;
       back(); toast(`Added ${kc(v.kcal)} kcal · ${fmtG(v.pro)}g protein`, { label: 'Undo', fn: () => unlogEntry(e.id, nd) });
     } } : null };
-  openAmount(x.food, { qty: x.qty, unit: x.unit, oil: x.oil }, { slot: x.slot });
+  openAmount(x.food, { qty: x.qty, unit: x.unit, oil: x.oil }, { slot: x.slot, back: { label: 'Back to Plan my day', fn: () => { pick = null; openPlan(PL.tab); } } });
 }
 /* v127: one-time grouped meals from the last 2 weeks (newest first, one per name, none that's also a saved meal) */
 function groupedLately() {
@@ -6103,7 +6124,7 @@ function openPlanPick(s) {
   pick = mk();
   sheetBody.onclick = e => {
     const b = e.target.closest('[data-pk2]');
-    if (b) { const x = PK[+b.dataset.pk2]; pick = mk(); openAmount(x.f, { qty: x.qty, unit: x.unit }); return; }
+    if (b) { const x = PK[+b.dataset.pk2]; pick = mk(); openAmount(x.f, { qty: x.qty, unit: x.unit }, { back: { label: `Back to Add to ${label}`, fn: () => openPlanPick(s) } }); return; }
     if (e.target.closest('#plSearch')) { pick = mk(); openSearch(); return; }
     if (e.target.closest('#plBack')) { pick = null; openPlan(PL.tab); }
   };
@@ -6706,6 +6727,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 141, d: '2026-12-11', items: ['How much? has a Back arrow beside its title. It takes you back to where you opened the food: your search (with the words and results still there), the scanner, My meals, More ideas, Plan my day or the meal builder.'] },
   { v: 140, d: '2026-12-10', items: ['Every food on Today, in Plan my day and in My meals now shows its protein, carbs and fat under the calories, like P 32 · C 48 · F 6. A dash means that food has no carb or fat numbers yet.'] },
   { v: 139, d: '2026-12-10', items: ['Snap label has a new Choose from Photos button. No box to hand? Find the product\'s nutrition label online, take a screenshot, and choose it. Cut Log reads the numbers the same way, and you check them before saving.'] },
   { v: 138, d: '2026-12-09', items: ['Ideas Cut Log suggests (like Steak and potatoes in Plan my day) now have the ⓘ too: tap it to see each ingredient with its calories and protein, and change them just for that plan if you like.'] },
@@ -7475,7 +7497,7 @@ function openFoodDetail(f, fromList) {
     <button class="btn danger" id="fdDel">Delete food</button>
     ${back ? '<button class="btn ghost" id="fdBack">Back to saved foods</button>' : ''}`);
   if ($('fdBack')) $('fdBack').onclick = () => openSavedFoods(fromList);
-  $('fdLog').onclick = () => openAmount(f, S.recent.find(r => r.food.id === f.id));
+  $('fdLog').onclick = () => openAmount(f, S.recent.find(r => r.food.id === f.id), { back: { label: 'Back to the food', fn: () => openFoodDetail(f, fromList) } });
   $('fdEdit').onclick = () => {
     openSheet('Edit numbers', '<p class="hint">Enter what the label says for one serving.</p><div id="labelOut"></div>');
     labelForm($('labelOut'), { kcal: per ? Math.round(per.k) : Math.round(f.kcal100), pro: per ? r1(per.p) : r1(f.pro100 || 0), fib: fibPerServ(f, per ? f.servingG : null), ...macPerServ(f, per ? f.servingG : null), servingG: f.servingG || (per ? null : 100) }, '', f.barcode || null, f.name, f.id);

@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '142';
+const APP_V = '143';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -398,7 +398,7 @@ function dayFib(d) {
 const hasMac = f => !!f && (f.carb100 != null || f.carbServ != null) && (f.fat100 != null || f.fatServ != null);
 const MAC_K = { pro: 4, carb: 4, fat: 9 };
 function entryMac(e) {
-  const f = e.food; if (!f || !(e.qty > 0) || e.kcal == null || f.source === 'chain' || e.adds?.length) return null;
+  const f = e.food; if (!f || !(e.qty > 0) || e.kcal == null || (f.source === 'chain' && !hasMac(f) && !hasMac(CHAIN_FOODS.find(x => x.id === f.id))) || e.adds?.length) return null;   // v143: chains with carbs and fat (A&W) count
   const oil = OIL[e.oil]?.k || 0, logged = e.kcal - oil;
   const tryF = s => {
     if (!hasMac(s) || !unitsFor(s).some(u => u.key === e.unit)) return null;
@@ -408,7 +408,7 @@ function entryMac(e) {
   const pack = f.cookOf && S.foods.find(x => x.id === f.cookOf), m = mealOf(f);
   const cands = [() => f, () => baseOf(f), () => f.source === 'built-in' && BUILTIN_FOODS.find(b => b.name === f.name),
     () => S.foods.find(x => x.id === f.id), () => pack && cookedOf(pack), () => m && mealFood(m),
-    () => f.source === 'idea' && ideaFoods().find(x => x.id === f.id)];
+    () => f.source === 'idea' && ideaFoods().find(x => x.id === f.id), () => f.source === 'chain' && CHAIN_FOODS.find(x => x.id === f.id)];
   for (const c of cands) { const r = tryF(c()); if (r) return r; }
   return null;
 }
@@ -4290,7 +4290,7 @@ function missingMac(es) {
       if (gaps.length) return;
       other.set('mc' + e.id, `${e.name} (the meal has changed since this was logged)`); return;
     }
-    other.set((f?.id || 'q') + e.name, `${e.name}${!f ? ' (quick add)' : f.source === 'chain' || e.adds?.length ? ' (restaurant menus have no carb data yet)' : ''}`);
+    other.set((f?.id || 'q') + e.name, `${e.name}${!f ? ' (quick add)' : f.source === 'chain' || e.adds?.length ? ' (no carb data for this restaurant item yet)' : ''}`);
   });
   return { fix: [...fix.values()], other: [...other.values()] };
 }
@@ -4425,7 +4425,7 @@ const GUIDE = [
       'Switching between serving, ml and fl oz keeps the same amount (1 serving of 250 ml becomes 250 ml).')}`, 'i-spoon', 'Amounts, hand sizes, raw or cooked'],
   ['Your Today screen', `<p class="g-lead">The top of Today shows how your day is going.</p>
     ${gStep('The left ring is calories, the right ring is protein. <b>Tap the rings</b> to see what\'s <b>left</b> for today instead.',
-      '<b>What fits</b> suggests foods that fit what\'s left. It <b>learns</b> what you pick, and now and then shows a <b>New</b> idea. Swipe to <b>More ideas</b> for meals to make at home and McDonald\'s, Tim Hortons and Subway picks.',
+      '<b>What fits</b> suggests foods that fit what\'s left. It <b>learns</b> what you pick, and now and then shows a <b>New</b> idea. Swipe to <b>More ideas</b> for meals to make at home and McDonald\'s, Tim Hortons, Subway and A&W picks.',
       '<b>This week</b> shows whether you\'re under or over for the week so far, and how much you can eat today.')}
     ${gTip('A <b>protein nudge</b> shows up if protein falls behind your calories. It goes away once you catch up.')}
     ${gMore('Under each food\'s calories, <b>P · C · F</b> is its protein, carbs and fat in grams. A dash means that food has no carb or fat numbers yet. Plan my day and My meals show it too.', 'The greeting at the top sometimes turns into a line about your next meal, like <b>Shake for breakfast?</b> Tap it to log that food at your usual amount.',
@@ -5454,7 +5454,7 @@ function renderMoreIdeas() {
     const out = m.out.filter(f => MI.chain === 'all' || f.chain === MI.chain);
     list = `<div class="chips mi-ch" id="miChains" role="group" aria-label="Restaurant">${['all', ...chains].map(c => `<button class="chip" data-mc="${esc(c)}" aria-pressed="${c === MI.chain}">${c === 'all' ? 'All' : esc(c)}</button>`).join('')}</div>`
       + (out.length ? `<div class="list" id="miOut">${out.map(f => row(f, MI.chain === 'all' ? f.chain : '')).join('')}</div>` : '<p class="empty">Nothing here fits what’s left today.</p>')
-      + `<p class="hint">Numbers come from each chain’s own Canadian nutrition info, checked ${esc(parseIso(CHAIN_INFO["McDonald's"].checked).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }))}. Sauces and changes to an order add calories.${MI.chain === 'Subway' || MI.chain === 'all' ? ' ' + esc(CHAIN_INFO.Subway.note) : ''}</p>`;
+      + `<p class="hint">Numbers come from each chain’s own Canadian nutrition info, checked ${esc(chainChecked(MI.chain))}. Sauces and changes to an order add calories.${MI.chain === 'Subway' || MI.chain === 'all' ? ' ' + esc(CHAIN_INFO.Subway.note) : ''}${MI.chain === 'A&W' ? ' ' + esc(CHAIN_INFO['A&W'].note) : ''}</p>`;
   }
   box.innerHTML = `<p class="hint mi-left" id="miLeft">Fits the ${kc(left)} kcal${proLeft ? ` and ${proLeft}g protein` : ''} you have left today, most protein per calorie first. Only picks with real protein (${IDEA_MIN_PRO}g or more, and ${IDEA_MIN_DENS}g per 100 kcal).</p>`
     + (m.late ? '<p class="mi-late" id="miLate">It’s evening, so lighter high-protein snacks come first.</p>' : '')
@@ -5465,7 +5465,7 @@ function renderMoreIdeas() {
 function moreNote(f) {
   if (f.densEst && f.servingMl && f.servingG) return `<p class="hint mi-note" id="aDens">The weight is an estimate: ${f.servingMl} mL is about ${f.servingG} g (${f.dens < 0.45 ? 'whipped foods are mostly air' : 'ice cream is about half air'}). Weigh one serving and use Fix them to make it exact.</p>`;   // v104
   if (f.source === 'idea' && ideaWhat(f)) return `<p class="hint mi-note" id="aIdea">${esc(ideaWhat(f))}.</p>`;
-  if (f.source === 'chain' && CHAIN_INFO[f.chain]) return `<p class="hint mi-note" id="aChain">From ${esc(CHAIN_INFO[f.chain].src)}, checked ${esc(parseIso(CHAIN_INFO[f.chain].checked).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}.${f.chain === 'Subway' ? ' ' + esc(CHAIN_INFO.Subway.note) : ''}</p>`;
+  if (f.source === 'chain' && CHAIN_INFO[f.chain]) return `<p class="hint mi-note" id="aChain">From ${esc(CHAIN_INFO[f.chain].src)}, checked ${esc(parseIso(CHAIN_INFO[f.chain].checked).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}.${CHAIN_INFO[f.chain].note ? ' ' + esc(CHAIN_INFO[f.chain].note) : ''}</p>`;
   return '';
 }
 /* v75: sauce and cheese on Subway subs and salads. Subway counts both without them (Kan's DoorDash salads read 220 and 260
@@ -5473,6 +5473,13 @@ function moreNote(f) {
    picked keys are kept on the entry (adds) so editing shows them again. Rice bowls aren't on Subway's sauce chart, so no picker. */
 const SUB_ADD = Object.fromEntries(['sauce', 'cheese'].flatMap(t => SUBWAY_ADDS[t].map(([key, name, k, p]) => [key, { key, name, k, p, t }])));
 const SUB_ORDER = Object.keys(SUB_ADD);
+/* v143: when a chain's numbers were checked ("Dec 2026"); with every chain shown, the span ("Oct to Dec 2026") */
+function chainChecked(c) {
+  const fmt = d => parseIso(d).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  if (CHAIN_INFO[c]) return fmt(CHAIN_INFO[c].checked);
+  const ds = Object.values(CHAIN_INFO).map(x => x.checked).sort(), a = fmt(ds[0]), b = fmt(ds[ds.length - 1]);
+  return a === b ? a : `${a.split(' ')[0]} to ${b}`;
+}
 const isSubItem = f => !!f && f.source === 'chain' && f.chain === 'Subway' && !/bowl/i.test(f.item || f.name);
 const subSalad = f => /salad/i.test(f.item || f.name);
 const subMult = (f, a) => a.t === 'sauce' && subSalad(f) ? 2 : 1;          // a salad gets a double portion of sauce
@@ -5569,7 +5576,53 @@ const DT_FOODS = {
   'Tim Hortons Turkey Bacon Club': ['pork', 'gluten', 'egg?'], 'Tim Hortons Bagel BELT': ['pork', 'egg'], 'Tim Hortons Steak Classic Breakfast Wrap': ['egg', 'milk?'],
   "Tim Hortons Bacon Farmer's Wrap": ['egg', 'milk'], "Tim Hortons Sausage Farmer's Wrap": ['egg', 'milk'], 'Tim Hortons Bacon Maple Timwich': ['egg', 'milk'],
   'Tim Hortons Chili, regular': ['milk?'], 'Tim Hortons Chili, large': ['milk?'], 'Subway Tuna 6-inch': ['egg'],
+  /* v143: A&W, from A&W's own allergen table and ingredients per item (12 Dec 2026); lettuce-wrapped: no bun, so gluten and sesame may still be there */
+  "A&W Teen Burger": ["pork", "beef", "sesame", "milk", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Teen Burger, lettuce-wrapped": ["pork", "beef", "sesame?", "milk", "gluten?", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Mozza Burger": ["pork", "beef", "peanut?", "sesame", "milk", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard?"],
+  "A&W Mozza Burger, lettuce-wrapped": ["pork", "beef", "peanut?", "sesame?", "milk", "gluten?", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard?"],
+  "A&W Double Teen Burger": ["pork", "beef", "sesame", "milk", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Double Teen Burger, lettuce-wrapped": ["pork", "beef", "sesame?", "milk", "gluten?", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Double Mozza Burger": ["pork", "beef", "peanut?", "sesame", "milk", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard?"],
+  "A&W Mama Burger": ["beef", "sesame", "milk?", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Mama Burger, lettuce-wrapped": ["beef", "sesame?", "milk?", "gluten?", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Papa Burger": ["beef", "sesame", "milk?", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Papa Burger, lettuce-wrapped": ["beef", "sesame?", "milk?", "gluten?", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Grandpa Burger": ["beef", "sesame", "milk?", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Grandpa Burger, lettuce-wrapped": ["beef", "sesame?", "milk?", "gluten?", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Buddy Burger": ["beef", "sesame?", "milk?", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Buddy Cheeseburger": ["beef", "sesame?", "milk", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Double Buddy Burger": ["beef", "sesame?", "milk?", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Double Buddy Burger with cheese": ["beef", "sesame?", "milk?", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Cheddar Bacon Uncle Burger": ["pork", "beef", "sesame", "milk", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Chubby Chicken Burger": ["poultry", "sesame", "milk?", "gluten", "soy", "egg", "sulphite?", "mustard?"],
+  "A&W Chubby Chicken Burger, lettuce-wrapped": ["poultry", "sesame?", "milk?", "gluten?", "soy", "egg", "sulphite?", "mustard?"],
+  "A&W Chicken Buddy Burger": ["poultry", "sesame?", "gluten", "soy", "egg", "sulphite?", "mustard"],
+  "A&W Double Chicken Buddy Burger": ["poultry", "sesame?", "gluten", "soy", "egg", "sulphite?", "mustard"],
+  "A&W Chubby Chicken Cruncher": ["poultry", "sesame?", "milk?", "gluten", "soy", "egg", "sulphite?", "mustard?"],
+  "A&W BLT Chicken Burger": ["pork", "poultry", "sesame", "milk?", "gluten", "soy", "egg", "sulphite?", "mustard?"],
+  "A&W Spicy Habanero Chicken Burger": ["poultry", "treenut?", "sesame", "milk?", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Chicken Strips, 3 pieces": ["poultry", "milk?", "gluten", "soy?", "egg", "mustard?"],
+  "A&W Chicken Strips, 5 pieces": ["poultry", "milk?", "gluten", "soy?", "egg", "mustard?"],
+  "A&W Spicy Chipotle Chicken Wrap": ["poultry", "sesame?", "milk", "gluten", "soy?", "egg", "fish?", "sulphite?", "mustard"],
+  "A&W Bacon Chicken Wrap": ["pork", "poultry", "milk?", "gluten", "soy?", "egg", "sulphite?", "mustard?"],
+  "A&W Spicy Piri Piri Chicken Buddy": ["poultry", "treenut?", "sesame?", "milk?", "gluten", "soy", "egg?", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Plant-Based Burger": ["sesame", "milk?", "gluten", "soy", "egg", "fish?", "shellfish?", "sulphite?", "mustard"],
+  "A&W Fish Sandwich": ["peanut?", "treenut?", "sesame?", "milk?", "gluten", "soy", "egg", "fish", "shellfish?", "sulphite?", "mustard"],
+  "A&W Bacon & Egger": ["milk", "pork", "sesame", "gluten", "soy", "egg", "sulphite?"],
+  "A&W Sausage & Egger": ["pork", "sesame", "milk", "gluten", "soy", "egg", "sulphite?"],
+  "A&W Cheese & Egger": ["sesame", "milk", "gluten", "soy", "egg", "sulphite?"],
+  "A&W Chicken & Cheddar (breakfast)": ["poultry", "sesame?", "milk", "gluten", "soy", "egg", "sulphite?"],
+  "A&W Classic Bacon & Eggs": ["pork", "peanut", "sesame?", "milk?", "gluten", "soy", "egg", "sulphite?"],
+  "A&W All-Canadian Special": ["pork", "sesame?", "milk", "gluten", "soy", "egg", "sulphite?"],
+  "A&W Breakfast Wrap": ["pork", "milk", "gluten", "soy", "egg", "fish?", "sulphite?", "mustard?"],
+  "A&W Hash Brown": ["milk?", "gluten?", "soy?"],
+  "A&W Fries, regular": ["gluten?", "soy?"],
+  "A&W Sweet Potato Fries": ["sesame?", "milk?", "gluten?", "soy?", "egg", "fish?", "sulphite?", "mustard"],
+  "A&W Onion Rings": ["sesame?", "milk?", "gluten", "soy?", "egg?", "fish?", "shellfish?", "sulphite?", "mustard?"],
+  "A&W Poutine": ["treenut?", "sesame?", "milk", "gluten?", "soy?", "egg?", "fish?", "shellfish?", "sulphite?", "mustard?"],
 };
+const DT_FULL = ['A&W'];   // v143: chains whose DT_FOODS entries come from their own allergen tables and ingredients, not just extras
 const OFF_ALG = { milk: 'milk', gluten: 'gluten', eggs: 'egg', soybeans: 'soy', peanuts: 'peanut', nuts: 'treenut', 'sesame-seeds': 'sesame', fish: 'fish', crustaceans: 'shellfish',
   molluscs: 'shellfish', mustard: 'mustard', 'sulphur-dioxide-and-sulphites': 'sulphite' };
 const OFF_DIET_FIELDS = 'allergens_tags,traces_tags,ingredients_analysis_tags,labels_tags';
@@ -5600,6 +5653,7 @@ function dtLeaf(f) {
   const veto = new Set(Object.keys(DT_FREE).filter(t => DT_FREE[t].test(n)));   // "gluten-free bread" has no gluten
   DT_WORDS.forEach(([t, re, ex]) => { if (!veto.has(t) && re.test(ex ? n.replace(ex, ' ') : n)) out.add(t); });
   DT_MAY.forEach(([t, re]) => { if (!veto.has(t) && !out.has(t) && re.test(n)) out.add(t + '?'); });
+  if (f.source === 'chain' && DT_FULL.includes(f.chain) && DT_FOODS[f.name]) out.clear();   // v143: these chains' own allergen tables are the whole list ("Chicken Buddy Burger" has no beef)
   if (f.source === 'built-in' || f.source === 'chain') (DT_FOODS[f.name] || []).forEach(t => out.add(t));
   (f.alg || []).forEach(t => out.add(t));
   if (out.has('milk')) {   // low in lactose when the only dairy words are hard cheese or butter (or it says lactose-free)
@@ -6757,6 +6811,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 143, d: '2026-12-12', items: ['A&W is in More ideas → Eating out: 44 items (burgers, lettuce-wrapped burgers, chicken, wraps, breakfast and sides) with calories, protein, carbs, fat and fibre from A&W\'s own menu pages. Foods you avoid warns about them from A&W\'s allergen lists.'] },
   { v: 142, d: '2026-12-12', items: ['Same as yesterday: a meal you haven\'t logged yet shows a one-tap row on Today to repeat what you had in it yesterday.',
     'Press and hold a food on Today for quick actions: move it to another meal, duplicate it, copy it to tomorrow\'s plan, pin it, see its nutrition label or remove it.',
     'Add several foods at once: in Search, tap Select several, tick the foods, check the amounts, and add them together.',

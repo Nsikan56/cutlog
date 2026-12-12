@@ -299,6 +299,7 @@ const STARTER_MEALS = [
 const CHAIN_INFO = {
   "McDonald's": { src: "McDonald's Canada nutrition info", checked: '2026-10-20' },
   'Tim Hortons': { src: 'Tim Hortons Canada menu data (with default toppings)', checked: '2026-10-20' },
+  'A&W': { src: "A&W Canada's menu pages", checked: '2026-12-12', note: 'Burgers as A&W makes them, sauce included. Lettuce-wrapped swaps the bun for lettuce.' },
   'Subway': { src: 'Subway Canada nutrition information', checked: '2026-10-23', note: '6-inch subs are on multigrain bread with veggies, and salads are veggies only, both with no cheese or sauce: add those on How much? (a salad gets a double portion of sauce, as Subway makes it). A footlong is 2 servings.' },
 };
 /* v75: Subway sauces and cheese, picked on How much? for Subway subs and salads. From Subway Canada's own nutrition
@@ -327,8 +328,53 @@ const CHAIN_FOODS = [
   ...[["Rotisserie-Style Chicken 6-inch",310,25],["Turkey Breast 6-inch",280,19],["Steak & Cheese 6-inch",360,24],["Sweet Onion Chicken Teriyaki 6-inch",360,23],["Black Forest Ham 6-inch",290,18],
     ["Tuna 6-inch",440,19],["Veggie Delite 6-inch",210,10],["Italian B.M.T. 6-inch",410,20],["Rotisserie-Style Chicken Salad",140,20],["Grilled Chicken Salad",110,14],
     ["Sweet Onion Chicken Teriyaki Salad",240,18],["Sweet Onion Chicken Teriyaki Rice Bowl",490,23],["Shawarma Chicken Rice Bowl",750,30],["Jerk-Spiced Chicken Rice Bowl",670,25]].map(x => ['Subway', ...x]),
-].map(([chain, item, k, p, fb], i) => { const f = { id: 'ch' + i, name: `${chain} ${item}`, item, chain, brand: chain, source: 'chain', kcalServ: k, proServ: p };
-  if (fb != null) f.fibServ = fb; return f; });
+  // v143: A&W Canada, read from A&W's own menu pages on 12 Dec 2026: [item, kcal, protein, fibre, carbs, fat] (ids continue from ch72)
+  ...[["Teen Burger", 500, 27, 2, 36, 30],
+    ["Teen Burger, lettuce-wrapped", 340, 20, 0, 9, 22],
+    ["Mozza Burger", 620, 27, 1, 37, 39],
+    ["Mozza Burger, lettuce-wrapped", 460, 22, 0, 7, 36],
+    ["Double Teen Burger", 680, 43, 2, 36, 48],
+    ["Double Teen Burger, lettuce-wrapped", 520, 34, 0, 9, 35],
+    ["Double Mozza Burger", 800, 41, 1, 37, 52],
+    ["Mama Burger", 400, 20, 1, 35, 24],
+    ["Mama Burger, lettuce-wrapped", 250, 15, 0, 8, 17],
+    ["Papa Burger", 580, 40, 1, 35, 40],
+    ["Papa Burger, lettuce-wrapped", 430, 29, 0, 8, 30],
+    ["Grandpa Burger", 760, 53, 2, 35, 58],
+    ["Grandpa Burger, lettuce-wrapped", 610, 43, 0, 8, 43],
+    ["Buddy Burger", 310, 13, 1, 36, 15],
+    ["Buddy Cheeseburger", 370, 16, 2, 35, 16],
+    ["Double Buddy Burger", 435, 21, 1, 35, 22],
+    ["Double Buddy Burger with cheese", 460, 24, 2, 35, 22],
+    ["Cheddar Bacon Uncle Burger", 740, 38, 3, 38, 53],
+    ["Chubby Chicken Burger", 490, 21, 2, 44, 27],
+    ["Chubby Chicken Burger, lettuce-wrapped", 370, 17, 1, 17, 27],
+    ["Chicken Buddy Burger", 360, 11, 2, 35, 19],
+    ["Double Chicken Buddy Burger", 480, 18, 3, 44, 25],
+    ["Chubby Chicken Cruncher", 630, 26, 2, 60, 29],
+    ["BLT Chicken Burger", 600, 25, 3, 50, 35],
+    ["Spicy Habanero Chicken Burger", 550, 20, 3, 47, 26],
+    ["Chicken Strips, 3 pieces", 300, 19.5, 2, 21, 15],
+    ["Chicken Strips, 5 pieces", 500, 32.5, 3, 35, 25],
+    ["Spicy Chipotle Chicken Wrap", 290, 11, 2, 28, 15],
+    ["Bacon Chicken Wrap", 290, 11, 2, 28, 14],
+    ["Spicy Piri Piri Chicken Buddy", 320, 12, 3, 42, 14],
+    ["Plant-Based Burger", 500, 21, 3, 36, 30],
+    ["Fish Sandwich", 600, 17, 2, 56, 33],
+    ["Bacon & Egger", 400, 18, 1, 30, 30],
+    ["Sausage & Egger", 530, 24, 1, 34, 34],
+    ["Cheese & Egger", 360, 14, 1, 30, 25],
+    ["Chicken & Cheddar (breakfast)", 410, 14, 2, 35, 30],
+    ["Classic Bacon & Eggs", 550, 30, 4, 43, 27],
+    ["All-Canadian Special", 860, 34, 4, 55, 56],
+    ["Breakfast Wrap", 230, 13, 1, 18, 12],
+    ["Hash Brown", 180, 2, 2, 18, 11],
+    ["Fries, regular", 340, 5, 5, 54, 18],
+    ["Sweet Potato Fries", 360, 4, 6, 47, 18],
+    ["Onion Rings", 520, 7, 4, 50, 32],
+    ["Poutine", 610, 23, 8, 58, 33]].map(x => ['A&W', ...x]),
+].map(([chain, item, k, p, fb, cb, ft], i) => { const f = { id: 'ch' + i, name: `${chain} ${item}`, item, chain, brand: chain, source: 'chain', kcalServ: k, proServ: p };
+  if (fb != null) f.fibServ = fb; if (cb != null && ft != null) { f.carbServ = cb; f.fatServ = ft; } return f; });
 
 /* v67: simple high-protein meals and snacks to make at home, built only from the built-in foods above (worked out when shown).
    snack: a lighter pick for the evening (after about 7 pm, these come first). Keys are kept stable: logged entries point at them. */

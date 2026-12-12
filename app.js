@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '141';
+const APP_V = '142';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -539,7 +539,7 @@ function renderRows() {
   shownRows = { day, ids: new Set(es.map(e => e.id)) };
   $('count').textContent = es.length ? `${es.length} item${es.length > 1 ? 's' : ''}` : '';
   $('rowsHint').hidden = !es.length; renderCopy();
-  if (!es.length) { r.innerHTML = '<p class="empty">Nothing logged for this day yet.</p>'; safe(renderShape); return; }
+  if (!es.length) { r.innerHTML = '<p class="empty">Nothing logged for this day yet.</p>' + SLOTS.map(([k, label]) => sameAsHtml(k, label)).join(''); safe(renderShape); return; }   // v142: Same as yesterday
   const rowHtml = e => {
     const time = e.at ? new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
     const sub = [e.detail, time].filter(Boolean).join(' · ');
@@ -548,7 +548,7 @@ function renderRows() {
       <span class="c">${Math.round(e.kcal)}<small>kcal</small></span><span class="pill">${fmtG(e.pro)}g</span>${entryPcf(e)}</div>`;
   };
   r.innerHTML = SLOTS.map(([k, label]) => {
-    const g = es.filter(e => slotOf(e) === k); if (!g.length) return '';
+    const g = es.filter(e => slotOf(e) === k); if (!g.length) return sameAsHtml(k, label);   // v142: a meal not logged yet, as the day before
     const tk = g.reduce((a, e) => a + e.kcal, 0), tp = g.reduce((a, e) => a + e.pro, 0);
     const grp = g.length >= 2 ? `<button type="button" class="mg-grp" data-grp="${k}" aria-label="Group ${label.toLowerCase()} into one meal">Group</button>` : '';   // v127
     return `<div class="mgroup"><div class="mg-h"><span><i class="mg-dot s-${k}" aria-hidden="true"></i>${label}${grp}</span><span class="mg-t">${Math.round(tk).toLocaleString()} kcal · ${fmtG(tp)}g</span></div>${g.map(rowHtml).join('')}</div>`;
@@ -569,12 +569,12 @@ function renderCopy() {
   b.hidden = !src;
   if (src) b.textContent = `Copy from ${dayName(src)}`;
 }
-function copyEntries(list, src) {
+function copyEntries(list, src, msg) {
   const now = Date.now(), ids = [];
   list.forEach((e, i) => { const c = { ...e, id: uid(), at: now + i, slot: slotOf(e) }; ids.push(c.id); (S.log[day] ||= []).push(c); });
   touchDay(day); renderTotals(); renderRows(); haptic();
   const kc = list.reduce((a, e) => a + e.kcal, 0);
-  toast(`Copied ${list.length} item${list.length > 1 ? 's' : ''} · ${Math.round(kc).toLocaleString()} kcal`, { label: 'Undo', fn: () => {
+  toast(msg || `Copied ${list.length} item${list.length > 1 ? 's' : ''} · ${Math.round(kc).toLocaleString()} kcal`, { label: 'Undo', fn: () => {
     S.log[day] = entriesFor(day).filter(e => !ids.includes(e.id)); if (!S.log[day].length) delete S.log[day];
     touchDay(day); renderTotals(); renderRows(); } });
 }
@@ -729,6 +729,7 @@ function renderSettings() {
   safe(renderAlerts); alertsKick();   // v91
   safe(renderFreeCard);   // v99
   safe(renderDietCard);   // v131
+  safe(renderMtCard);   // v142
   $('foodCount').textContent = S.foods.length ? `${S.foods.length}` : '';
   renderHeader();
   const nf = S.foods.length;
@@ -1238,7 +1239,7 @@ function openAmount(f, preset, opts = {}) {
   if (opts.slot) slot = opts.slot;
   const goBack = opts.back || null;
   openSheet(editing ? 'Edit entry' : 'How much?', `
-    <div class="food-head" id="aFood" data-id="${esc(f.id)}"><button type="button" class="pin" id="aPin" aria-pressed="${isPinned(f.cookOf || f.id)}" aria-label="Pin this food">★</button><strong>${esc(f.name)}</strong><span>${esc([f.brand, perLine(f)].filter(Boolean).join(' · '))}</span><span class="ns-row" id="aNs">${nsBadge(f, true)}</span></div>${avoidHtml(f)}
+    <div class="food-head" id="aFood" data-id="${esc(f.id)}"><button type="button" class="pin" id="aPin" aria-pressed="${isPinned(f.cookOf || f.id)}" aria-label="Pin this food">★</button><strong>${esc(f.name)}</strong><span>${esc([f.brand, perLine(f)].filter(Boolean).join(' · '))}</span><span class="ns-row" id="aNs">${nsBadge(f, true)}</span><button type="button" class="linkbtn fh-lbl" id="aLbl">Nutrition label ›</button></div>${avoidHtml(f)}
     ${twin ? `<div class="seg2 st" id="aState" role="group" aria-label="Weighed raw or cooked">${[base, twin].sort((a, b) => stateOf(a) === 'cooked' ? 1 : stateOf(b) === 'cooked' ? -1 : 0).map(x => `<button type="button" data-st="${esc(x.name)}" aria-pressed="${x.name === base.name}">${stateOf(x) === 'dry' ? 'Dry weight' : stateOf(x) === 'raw' ? 'Raw weight' : 'Cooked'}</button>`).join('')}</div>
     <p class="st-hint">Pick how it was when you measured it. Cooking changes the weight, so the numbers differ.${f.cookOf || pkgPair(f) ? ' Cooked is worked out from the package.' : ''}</p>` : ''}
     <div class="stepper">
@@ -1315,6 +1316,10 @@ function openAmount(f, preset, opts = {}) {
     upd();
   };
   upd(); enrichFood(f); recheckServing(f, editing); dietFill(f);   // v131
+  $('aLbl').onclick = () => {   // v142: the full label for this amount (and Back to How much? at the same amount)
+    const q = parseFloat($('aQty').value); if (!(q > 0)) { toast('Enter how much you had.'); return; }
+    haptic(); openNutLabel(nlFromFood(f, q, unit, oil, adds), { label: 'Back to How much?', fn: () => openAmount(f, { qty: q, unit, oil, adds }, { ...opts, slot, asIs: true }) });
+  };
   $('aPin').onclick = () => { const on = togglePin(f); $('aPin').setAttribute('aria-pressed', on); toast(on ? 'Pinned. It sits at the top of search.' : 'Unpinned'); };
   if ($('aUsual')) $('aUsual').onclick = e => {      // v66: one tap for an amount you usually have
     const b = e.target.closest('[data-q]'); if (!b) return;
@@ -1422,24 +1427,34 @@ function openAmount(f, preset, opts = {}) {
       touchDay(day); renderTotals(); renderRows(); closeSheet();
       toast(moved ? `Moved to ${SLOTS.find(s => s[0] === slot)[1]}. It'll go there next time too.` : 'Entry updated'); return;
     }
-    S.slotPref[f.id] = slot;
-    // logging the same thing again in the same meal adds to the existing line
-    const same = entriesFor(day).find(x => x.food && x.food.id === f.id && x.unit === unit && slotOf(x) === slot && (x.oil || null) === oil && addsKey(x) === adds.join(',') && !(f.source === 'meal' && (x.mi ? JSON.stringify(x.mi) !== JSON.stringify(mealSnap(mealOf(f), f)) : mealOf(f)?.items?.length && !entryIngs(x))));   // v114: a meal whose recipe changed since gets its own line   // a different oil choice gets its own line
-    if (same) {
-      const prev = { kcal: same.kcal, pro: same.pro, qty: same.qty, detail: same.detail }, prevFib = same.fib;
-      const had = entryFib(same);
-      same.qty = r1(same.qty + q); same.kcal = r1(same.kcal + v.kcal); same.pro = r1(same.pro + v.pro);
-      setFib(same, had != null && v.fib != null ? had + v.fib : null);   // only known when both parts are known
-      same.detail = `${fmtQty(same.qty)} ${unitWord(f, unit, same.qty)}${oilD}`;
-      if (day === todayIso()) flLogged(f.id);     // v97
-      touchDay(day); renderTotals(); renderRows(); haptic(); closeSheet();
-      replay(document.querySelector(`.row[data-id="${CSS.escape(same.id)}"]`), 'row-bump');
-      toast(`Now ${same.detail} · ${Math.round(same.kcal)} kcal`, { label: 'Undo', fn: () => { Object.assign(same, prev); setFib(same, prevFib); touchDay(day); renderTotals(); renderRows(); } });
-      return;
-    }
-    const ne = addEntry(f.name, v.kcal, v.pro, detail, { food: f, qty: q, unit, fib: v.fib, oil, adds }, slot), nd = day;
-    closeSheet(); toast(`Added ${Math.round(v.kcal)} kcal · ${fmtG(v.pro)}g protein`, { label: 'Undo', fn: () => unlogEntry(ne.id, nd) });   // v95
+    const r = logFood(f, q, unit, slot, oil, adds);   // v142: the same logging as Add several and Duplicate
+    closeSheet();
+    if (r.same) { replay(document.querySelector(`.row[data-id="${CSS.escape(r.same.id)}"]`), 'row-bump'); toast(`Now ${r.same.detail} · ${Math.round(r.same.kcal)} kcal`, { label: 'Undo', fn: r.undo }); return; }
+    toast(`Added ${Math.round(r.v.kcal)} kcal · ${fmtG(r.v.pro)}g protein`, { label: 'Undo', fn: r.undo });   // v95
   };
+}
+/* v142: log a food at an amount into the day being viewed. Logging the same thing again in the same meal adds to the existing line
+   (as How much? always did). Returns {v, same (the merged entry) or entry, undo}. */
+function logFood(f, q, unit, slot, oil, adds) {
+  oil = oil || null; adds = adds || [];
+  const v = calc(f, q, unit), oilD = (oil ? ` · ${OIL[oil].d}` : '') + addsD(adds), detail = `${fmtQty(q)} ${unitWord(f, unit, q)}${oilD}`;
+  if (oil) v.kcal += OIL[oil].k;
+  if (adds.length) { const x = addsVal(f, adds, q); v.kcal += x.kcal; v.pro += x.pro; }
+  S.slotPref[f.id] = slot;
+  // logging the same thing again in the same meal adds to the existing line
+  const same = entriesFor(day).find(x => x.food && x.food.id === f.id && x.unit === unit && slotOf(x) === slot && (x.oil || null) === oil && addsKey(x) === adds.join(',') && !(f.source === 'meal' && (x.mi ? JSON.stringify(x.mi) !== JSON.stringify(mealSnap(mealOf(f), f)) : mealOf(f)?.items?.length && !entryIngs(x))));   // v114: a meal whose recipe changed since gets its own line   // a different oil choice gets its own line
+  if (same) {
+    const prev = { kcal: same.kcal, pro: same.pro, qty: same.qty, detail: same.detail }, prevFib = same.fib, d = day;
+    const had = entryFib(same);
+    same.qty = r1(same.qty + q); same.kcal = r1(same.kcal + v.kcal); same.pro = r1(same.pro + v.pro);
+    setFib(same, had != null && v.fib != null ? had + v.fib : null);   // only known when both parts are known
+    same.detail = `${fmtQty(same.qty)} ${unitWord(f, unit, same.qty)}${oilD}`;
+    if (day === todayIso()) flLogged(f.id);     // v97
+    touchDay(day); renderTotals(); renderRows(); haptic();
+    return { v, same, undo: () => { Object.assign(same, prev); setFib(same, prevFib); touchDay(d); renderTotals(); renderRows(); } };
+  }
+  const ne = addEntry(f.name, v.kcal, v.pro, detail, { food: f, qty: q, unit, fib: v.fib, oil, adds }, slot), nd = day;
+  return { v, entry: ne, undo: () => unlogEntry(ne.id, nd) };
 }
 
 /* ---------- barcode ---------- */
@@ -1894,11 +1909,14 @@ function listHtml(items) {
 }
 function openSearch(st) {   // v141: st = what the search showed when a food was opened (Back from How much? brings it back)
   if (!st || st.q == null) st = null;
+  if (!st?.sel || pick) { MSEL.on = false; MSEL.list = []; }   // v142: a fresh search starts with nothing ticked
   openSheet(pick ? (pick.title || 'Add an ingredient') : 'Search foods', `
     ${pick ? '<button class="btn ghost" id="pickScan">Scan a barcode instead</button>' : ''}
     ${pick?.back ? '<button class="btn ghost" id="pickBack">Back</button>' : ''}
     <input id="q" type="search" placeholder="Sweet potato, eggs, yogurt…" aria-label="Search foods" autocomplete="off">
+    ${pick ? '' : '<div class="q-sel" id="qSelRow"><span id="qSelN" aria-live="polite"></span><button type="button" class="pl-btn" id="qSel" aria-pressed="false">Select several</button></div>'}
     <div class="list" id="results"></div>
+    ${pick ? '' : '<button class="btn sel-go" id="qSelGo" type="button" hidden></button>'}
     <button class="btn ghost" id="online" hidden>Search packaged foods online</button>
     <button class="btn ghost" id="custom">Enter a food by hand</button>
     ${pick ? '' : '<button class="btn ghost" id="quick">Quick add: just calories and protein</button>'}`);
@@ -1928,13 +1946,20 @@ function openSearch(st) {   // v141: st = what the search showed when a food was
       $('results').innerHTML = items.length ? listHtml(items) : '<p class="empty">No match in your foods. Try searching online.</p>';
       $('online').hidden = false;
     }
+    paint();
   };
+  const paint = () => { $('results')._items = items; selMark(); };   // v142: ticks for Select several
   $('results').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const it = items[+b.dataset.i];
+    if (MSEL.on && !pick) { selToggle(it); return; }   // v142: Select several
     const was = { q: $('q').value, items, html: $('results').innerHTML, onl: !$('online').hidden, top: sheetBody.scrollTop };
     openAmount(it.f, it.preset, { back: { label: 'Back to search', fn: () => openSearch(was) } }); };
   $('q').oninput = () => { holdSheetHeight(); show(); };
-  if (st) { $('q').value = st.q; items = st.items; $('results').innerHTML = st.html; $('online').hidden = !st.onl; requestAnimationFrame(() => { sheetBody.scrollTop = st.top; }); }
+  if (st) { $('q').value = st.q; items = st.items; $('results').innerHTML = st.html; $('online').hidden = !st.onl; paint(); requestAnimationFrame(() => { sheetBody.scrollTop = st.top; }); }
   else show();
+  if ($('qSel')) {   // v142: tick several foods, check the amounts, add them together
+    $('qSel').onclick = () => { MSEL.on = !MSEL.on; if (!MSEL.on) MSEL.list = []; haptic(); selMark(); };
+    $('qSelGo').onclick = () => { haptic(); const was = { q: $('q').value, items, html: $('results').innerHTML, onl: !$('online').hidden, top: sheetBody.scrollTop, sel: true }; openSelReview(() => openSearch(was)); };
+  }
   $('online').onclick = async () => {
     const q = $('q').value.trim(); if (!q) return;
     holdSheetHeight();
@@ -1943,7 +1968,7 @@ function openSearch(st) {   // v141: st = what the search showed when a food was
       const url = `${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&fields=code,product_name,brands,nutriments,serving_quantity,serving_size,nutriscore_grade,serving_quantity_unit,categories_tags,allergens_tags,traces_tags,ingredients_analysis_tags,labels_tags`;
       const j = await (await fetch(url)).json();
       items = (j.products || []).map(p => offToFood(p, p.code)).filter(Boolean).map(f => ({ f }));
-      $('results').innerHTML = items.length ? listHtml(items) : '<p class="empty">Nothing found online. Try fewer words or a brand name.</p>';
+      $('results').innerHTML = items.length ? listHtml(items) : '<p class="empty">Nothing found online. Try fewer words or a brand name.</p>'; paint();
     } catch (e) { $('results').innerHTML = "<p class=\"empty\">Couldn't reach the food database. Check your connection.</p>"; }
   };
   if ($('quick')) $('quick').onclick = () => openQuick(items.length ? '' : $('q').value.trim());   // carry the text over only if nothing matched
@@ -4210,13 +4235,13 @@ function renderNut() {
     : f.part ? `${f.known ? `From ${f.known} of ${f.total} foods plus` : 'From'} known meal ingredients, so it's likely higher.`
     : f.known ? `From ${f.known} of ${f.total} foods, so it's likely higher.`
     : 'No fibre data for these foods yet.';
-  const pc = m.totK > 0 ? Math.round(m.knownK / m.totK * 100) : 0;
+  const pc = m.totK > 0 ? Math.round(m.knownK / m.totK * 100) : 0, mt = mtCfg();   // v142: optional carb and fat targets
   const macHtml = !m.enough ? `<div class="nut-mac" id="nutMac"><div class="nut-row"><span>Carbs and fat</span><b id="nutCarb">–</b></div>
-    <p class="hint" id="nutMacNote">${m.known ? `Only ${m.known} of ${m.total} foods have carb data so far (${pc}% of today's calories), too little to add up.` : "None of today's foods have carb data yet."} Totals show once most of the day does.</p>${missingMacHtml(es)}</div>`
+    <p class="hint" id="nutMacNote">${m.known ? `Only ${m.known} of ${m.total} foods have carb data so far (${pc}% of today's calories), too little to add up.` : "None of today's foods have carb data yet."} Totals show once most of the day does${mt ? ', and so do your carb and fat targets' : ''}.</p>${missingMacHtml(es)}</div>`
     : `<div class="nut-mac" id="nutMac">${macSplitHtml(m.pro, m.carb, m.fat)}
-    <div class="nut-row"><span>Carbs</span><b id="nutCarb">${ge}${Math.round(m.carb)}g</b></div>
-    <div class="nut-row"><span>Fat</span><b id="nutFat">${ge}${Math.round(m.fat)}g</b></div>
-    <p class="hint" id="nutMacNote">${mp ? `From ${m.known} of ${m.total} foods; the rest have no carb data. ` : ''}No target: carbs and fat are what's left after protein. A big carb day can show up as water weight the next morning, not fat.</p>${missingMacHtml(es)}</div>`;
+    <div class="nut-row"><span>Carbs</span><b id="nutCarb">${ge}${Math.round(m.carb)}g</b></div>${mt ? mtBarHtml('c', m.carb, mt.c, mp) : ''}
+    <div class="nut-row"><span>Fat</span><b id="nutFat">${ge}${Math.round(m.fat)}g</b></div>${mt ? mtBarHtml('f', m.fat, mt.f, mp) : ''}
+    <p class="hint" id="nutMacNote">${mp ? `From ${m.known} of ${m.total} foods; the rest have no carb data. ` : ''}${mt ? 'Your targets are a guide; calories and protein come first.' : "No target: carbs and fat are what's left after protein."} A big carb day can show up as water weight the next morning, not fat.</p>${missingMacHtml(es)}</div>`;
   $('nutBody').innerHTML = `${macHtml}<div class="nut-row"><span>Fibre</span><b>${any ? (f.known < f.total ? '≥ ' : '') + g + 'g' : '–'}</b></div>
     <div class="prog"><i style="width:${Math.round(Math.min(1, f.g / FIB_HI) * 100)}%"></i></div>
     <p class="hint" id="nutFibNote">Aim for ${FIB_LO}–${FIB_HI}g a day. ${cover}</p>
@@ -4273,10 +4298,12 @@ function missingMacHtml(es) {
   const m = missingMac(es); if (!m.fix.length && !m.other.length) return '';
   return `<div class="nut-miss" id="macMiss">
     ${m.fix.length ? `<span class="nut-miss-k">No carb data yet. Tap one to add it from its label:</span>
-      <div class="chips wrap" id="macFix">${m.fix.map(f => `<button class="chip" data-mac="${esc(f.id)}" title="${esc(f.name)}"><span>${esc(f.name)}</span> <small>+ carbs</small></button>`).join('')}</div>` : ''}
+      <div class="chips wrap" id="macFix">${m.fix.map(f => `<button class="chip" data-mac="${esc(f.id)}" title="${esc(f.name)}"><span>${esc(f.name)}</span> <small>+ carbs</small></button>`).join('')}</div>
+      ${m.fix.length > 1 ? `<button type="button" class="linkbtn" id="macAll" data-macall="${esc(m.fix.map(f => f.id).join(' '))}">Fill in all ${m.fix.length}, one after another</button>` : ''}` : ''}
     ${m.other.length ? `<p class="hint">${m.fix.length ? 'Also' : 'No carb data'}: ${esc(m.other.join(', '))}.</p>` : ''}</div>`;
 }
 $('nutBody').addEventListener('click', e => { const b = e.target.closest('[data-mac]'); if (b) { haptic(); openAddMac(b.dataset.mac); } });
+$('nutBody').addEventListener('click', e => { const b = e.target.closest('[data-macall]'); if (b) { haptic(); const ids = b.dataset.macall.split(' '); openMacFill(macGaps(ids).filter(id => ids.includes(id))); } });   // v142
 /* scanned foods in the day without carbs ask Open Food Facts by themselves (once a session each), no need to open them */
 function fillMacs(es) {
   if (!navigator.onLine) return;
@@ -4338,7 +4365,8 @@ function renderMacChart(days) {
   $('tMacChart').innerHTML = barChart(days, vals, { ticks: [50, 100, 150, 200, 250, 300, 400], label: 'Daily carbs', colorFor: () => 'var(--carb)' });
   $('tMacSplit').innerHTML = macSplitHtml(P, C, F);
   const part = ms.some(m => m.enough && m.known < m.total);
-  $('tMacNote').textContent = `Average share of calories on the ${have.length} day${have.length > 1 ? 's' : ''} where most food has carb data; other days are left out.${part ? ' Foods without carb data aren\'t counted.' : ''}`;
+  const mt = mtCfg(), inBoth = mt ? ms.filter(m => m.enough && mtStat(m.carb, mt.c) === 'in' && mtStat(m.fat, mt.f) === 'in').length : 0;   // v142
+  $('tMacNote').textContent = `Average share of calories on the ${have.length} day${have.length > 1 ? 's' : ''} where most food has carb data; other days are left out.${part ? ' Foods without carb data aren\'t counted.' : ''}${mt ? ` Your targets: carbs ${mt.c[0]}–${mt.c[1]}g, fat ${mt.f[0]}–${mt.f[1]}g; both in range on ${inBoth} of those ${have.length} day${have.length > 1 ? 's' : ''}.` : ''}`;
 }
 /* Trends fibre card: hidden until a day in the range has fibre data */
 function renderFibChart(days) {
@@ -4376,7 +4404,9 @@ const GUIDE = [
       '<b>My meals</b> for meals you\'ve saved.')}
     ${gTip('Nothing fits? In Search, use <b>Enter a food by hand</b>, or <b>Quick add</b> for just calories and protein (good for a sample or a meal out).')}
     ${gMore('A barcode that isn\'t found: snap its label once, and Cut Log knows that barcode next time.',
-      'Food is grouped into Breakfast, Lunch, Dinner and Snacks, and Cut Log learns where you usually put each one. <b>Tap any entry</b> to change it, move it to another meal or day, or remove it (with Undo). <b>Copy from yesterday</b> repeats a day or one meal.',
+      'Food is grouped into Breakfast, Lunch, Dinner and Snacks, and Cut Log learns where you usually put each one. <b>Tap any entry</b> to change it, move it to another meal or day, or remove it (with Undo). <b>Copy from yesterday</b> repeats a day or one meal. A meal you haven\'t logged yet shows <b>Same as yesterday</b> in its place: one tap repeats it.',
+      '<b>Press and hold</b> a food on Today for quick actions: move it to another meal, duplicate it, copy it to tomorrow\'s plan, pin it, or see its nutrition label.',
+      'Having a few things at once? In Search, tap <b>Select several</b>, tick the foods, check the amounts, and add them together.',
       'Tap the <b>★</b> on a food to pin it: it stays at the top of search.',
       'Search shows <b>protein per 100 kcal</b> for each food: how much protein you get for the calories. Green means a lean, high-protein pick.',
       'Packaged foods may show a <b>Nutri-Score</b> letter, from A (most nutritious) to E (least).',
@@ -4388,7 +4418,7 @@ const GUIDE = [
       'Chicken, rice, pasta and other staples have a <b>Raw weight / Cooked</b> switch: pick how it was when you weighed it.',
       'Tap <b>Add</b>. Made a mistake? Tap <b>Undo</b> on the message that pops up.')}
     ${gTip('<b>Usual</b> shows the amounts you log most for that food. One tap fills one in.')}
-    ${gMore('Opened a food by mistake? The <b>‹</b> beside the title takes you back to where you were, with your search still there.', 'Cooked it yourself? <b>Cooked with oil or butter?</b> adds the oil. Oil is the most common hidden source of calories.',
+    ${gMore('Opened a food by mistake? The <b>‹</b> beside the title takes you back to where you were, with your search still there.', '<b>Nutrition label</b>, under the food\'s name, shows everything Cut Log knows about it, laid out like the table on a package, for the amount you picked.', 'Cooked it yourself? <b>Cooked with oil or butter?</b> adds the oil. Oil is the most common hidden source of calories.',
       'Dishes come in <b>small, regular and large</b> plates or bowls, with a picture guide.',
       'More hand sizes: a <b>cupped hand</b> of snacks, a <b>thumb</b> of oil or peanut butter.',
       'Your own foods get the switch by themselves when the name says what they are, in English or French: chicken, turkey, beef, pork, lamb, goat, any fish (whiting, hake, cod, tilapia, salmon, trout…), shrimp, rice, pasta, noodles, oats, quinoa, couscous, lentils, chickpeas and dry beans. The label numbers are for raw or dry food, and Cooked works out the rest.',
@@ -4400,7 +4430,7 @@ const GUIDE = [
     ${gTip('A <b>protein nudge</b> shows up if protein falls behind your calories. It goes away once you catch up.')}
     ${gMore('Under each food\'s calories, <b>P · C · F</b> is its protein, carbs and fat in grams. A dash means that food has no carb or fat numbers yet. Plan my day and My meals show it too.', 'The greeting at the top sometimes turns into a line about your next meal, like <b>Shake for breakfast?</b> Tap it to log that food at your usual amount.',
       'This week only counts days you logged; days with nothing logged are named underneath. Tap it, then <b>See past weeks and months</b>, for a calendar of every day.',
-      '<b>More nutrients</b>, under your food list, shows your carbs and fat and how your calories split. There\'s no carb target: with calories and protein set, carbs and fat are what\'s left. Totals show once most of the day has carb data. Foods missing data are listed there; tap one to add the number from its label (scanned foods fill in by themselves).',
+      '<b>More nutrients</b>, under your food list, shows your carbs and fat and how your calories split. There\'s no carb target unless you turn one on in <b>You → Carbs and fat</b>: with calories and protein set, carbs and fat are what\'s left. Totals show once most of the day has carb data. Foods missing data are listed there; tap one to add the number from its label (scanned foods fill in by themselves), or <b>Fill in all</b> to go through them one after another. You → Saved foods has the same for every food.',
       'Fibre works the same way. Foods without fibre data aren\'t counted, so it says \"at least\". A meal counts the ingredients that have it.',
       'With two or more meals logged, the Eaten header shows which meal is the biggest. Tap it for <b>When you eat</b>: your meals week by week, the morning after (how your weigh-in moves after bigger dinners; it waits for about two weeks of daily weigh-ins, and it\'s water, not fat), records and badges.',
       'Subway subs and salads are counted without sauce or cheese. Pick yours on How much? (a salad gets a double portion of sauce, like Subway does).',
@@ -6727,6 +6757,12 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 142, d: '2026-12-12', items: ['Same as yesterday: a meal you haven\'t logged yet shows a one-tap row on Today to repeat what you had in it yesterday.',
+    'Press and hold a food on Today for quick actions: move it to another meal, duplicate it, copy it to tomorrow\'s plan, pin it, see its nutrition label or remove it.',
+    'Add several foods at once: in Search, tap Select several, tick the foods, check the amounts, and add them together.',
+    'Nutrition label: tap it under a food\'s name in How much? (or in a saved food) to see everything Cut Log knows about it, laid out like the table on a package.',
+    'Fill in carbs and fat: You → Saved foods lists every food without them, so you can add them from the labels one after another. More nutrients on Today has a Fill in all button too.',
+    'Optional carb and fat targets, off unless you turn them on in You → Carbs and fat. Today shows how your carbs and fat compare to the range you pick. Calories and protein stay your main targets.'] },
   { v: 141, d: '2026-12-11', items: ['How much? has a Back arrow beside its title. It takes you back to where you opened the food: your search (with the words and results still there), the scanner, My meals, More ideas, Plan my day or the meal builder.'] },
   { v: 140, d: '2026-12-10', items: ['Every food on Today, in Plan my day and in My meals now shows its protein, carbs and fat under the calories, like P 32 · C 48 · F 6. A dash means that food has no carb or fat numbers yet.'] },
   { v: 139, d: '2026-12-10', items: ['Snap label has a new Choose from Photos button. No box to hand? Find the product\'s nutrition label online, take a screenshot, and choose it. Cut Log reads the numbers the same way, and you check them before saving.'] },
@@ -7365,6 +7401,8 @@ function slideDay(dir) {
 $('prev').onclick = () => { day = shift(day, -1); renderDay(); renderTotals(); renderRows(); slideDay(-1); };
 $('next').onclick = () => { if (day < todayIso()) { day = shift(day, 1); renderDay(); renderTotals(); renderRows(); slideDay(1); } };
 $('rows').onclick = e => {
+  if (LP.fired) { LP.fired = false; return; }   // v142: the tap that ends a press and hold doesn't also open the food
+  const sm = e.target.closest('[data-sm]'); if (sm) { haptic(); sameAsLog(sm.dataset.sm); return; }   // v142: Same as yesterday
   const gb = e.target.closest('[data-grp]'); if (gb) { haptic(); openGroup(gb.dataset.grp); return; }   // v127
   const mi = e.target.closest('[data-mi]'); if (mi) { haptic(); openMealInfo(mi.dataset.mi); return; }   // v114: what's in a logged meal
   const r = e.target.closest('.row[data-id]'); if (!r) return;
@@ -7465,7 +7503,9 @@ $('tForm').onsubmit = e => {
 /* Saved foods open in a panel with a search box, instead of filling the You tab */
 const foodRow = f => `<button class="food-row" data-food="${esc(f.id)}"><span>${esc(f.name)}<small>${esc([f.brand, perLine(f)].filter(Boolean).join(' · '))}</small></span>${nsBadge(f)}${icon('i-chev-r')}</button>`;
 function openSavedFoods(q = '') {
+  const gaps = macGaps();   // v142: foods without carbs and fat, filled in one after another
   openSheet('Saved foods', `
+    ${gaps.length ? `<button type="button" class="mf-row" id="fMac"><span><b>${gaps.length} food${gaps.length === 1 ? ' has' : 's have'} no carbs or fat yet</b><small>Add them from the labels, one after another</small></span><span class="mf-go">Fill in${icon('i-chev-r')}</span></button>` : ''}
     ${S.foods.length > 5 ? `<input id="fq" type="search" placeholder="Search your ${S.foods.length} foods" aria-label="Search saved foods" autocomplete="off" value="${esc(q)}">` : ''}
     <div class="list mlist" id="fList"></div>
     <p class="hint">Tap a food to log it, fix its numbers or delete it.</p>`);
@@ -7475,6 +7515,7 @@ function openSavedFoods(q = '') {
     $('fList').innerHTML = list.length ? list.map(foodRow).join('') : '<p class="empty">No saved food matches that.</p>';
   };
   if ($('fq')) $('fq').oninput = () => { holdSheetHeight(); show(); };   // same keyboard fix as Search
+  if ($('fMac')) $('fMac').onclick = () => { haptic(); openMacFill(gaps, { label: 'Back to saved foods', fn: () => openSavedFoods(q) }); };
   show();
   $('fList').onclick = e => {
     const b = e.target.closest('[data-food]'); if (!b) return;
@@ -7493,11 +7534,13 @@ function openFoodDetail(f, fromList) {
     </div>
     ${f.servingG || hasFib(f) ? `<p class="hint">${[f.servingG ? `One serving is ${esc(servLabel(f))}.` : '', hasFib(f) ? `${fmtG(fibPerServ(f, per ? f.servingG : null))}g fibre per ${per ? 'serving' : '100 g'}.` : ''].filter(Boolean).join(' ')}</p>` : ''}
     <button class="btn" id="fdLog">Log this food</button>
+    <button class="btn ghost" id="fdLbl">Nutrition label</button>
     <button class="btn ghost" id="fdEdit">Edit numbers</button>
     <button class="btn danger" id="fdDel">Delete food</button>
     ${back ? '<button class="btn ghost" id="fdBack">Back to saved foods</button>' : ''}`);
   if ($('fdBack')) $('fdBack').onclick = () => openSavedFoods(fromList);
   $('fdLog').onclick = () => openAmount(f, S.recent.find(r => r.food.id === f.id), { back: { label: 'Back to the food', fn: () => openFoodDetail(f, fromList) } });
+  $('fdLbl').onclick = () => { haptic(); const sv = unitsFor(f).some(u => u.key === 'serving'); openNutLabel(nlFromFood(f, sv ? 1 : 100, sv ? 'serving' : 'g'), { label: 'Back to the food', fn: () => openFoodDetail(f, fromList) }); };   // v142
   $('fdEdit').onclick = () => {
     openSheet('Edit numbers', '<p class="hint">Enter what the label says for one serving.</p><div id="labelOut"></div>');
     labelForm($('labelOut'), { kcal: per ? Math.round(per.k) : Math.round(f.kcal100), pro: per ? r1(per.p) : r1(f.pro100 || 0), fib: fibPerServ(f, per ? f.servingG : null), ...macPerServ(f, per ? f.servingG : null), servingG: f.servingG || (per ? null : 100) }, '', f.barcode || null, f.name, f.id);
@@ -7529,6 +7572,312 @@ $('importIn').onchange = async () => {
     setTimeout(() => { msSilent = false; }, 0); hideOnboarding(); renderAll(); toast('Backup restored');
   } catch (e) { toast("That file isn't a Cut Log backup."); }
 };
+/* =================== v142: SAME AS YESTERDAY, PRESS AND HOLD, NUTRITION LABEL, ADD SEVERAL, FILL IN CARBS AND FAT, CARB AND FAT TARGETS ===================
+   Kan, 11-12 Dec 2026 ("Next batch"): from his list of quality-of-life ideas he picked: "Same as yesterday" on each meal, one screen to fill
+   in missing carbs and fat from the labels, adding several foods at once, press and hold a food for quick actions (Duplicate, Copy to
+   tomorrow, Move to another meal, Pin), a full nutrition label for any food, and optional carb and fat targets (off by default). Nothing
+   new at the top level of saved data: the targets live in S.targets.mt (synced with the other targets). */
+
+/* ---- Same as yesterday: a meal with nothing logged yet that the day before had shows a one-tap row in its place on Today ---- */
+function sameAsSrc() { const d = shift(day, -1); return entriesFor(d).length ? d : null; }
+function sameAsHtml(k, label) {
+  const src = sameAsSrc(); if (!src || entriesFor(day).some(e => slotOf(e) === k)) return '';
+  const g = entriesFor(src).filter(e => slotOf(e) === k); if (!g.length) return '';
+  const tk = g.reduce((a, e) => a + e.kcal, 0), tp = g.reduce((a, e) => a + e.pro, 0), when = day === todayIso() ? 'yesterday' : 'the day before';
+  const names = g.map(e => e.name).join(', ');
+  return `<div class="ms-g" data-same="${k}"><div class="ms-h"><span><i class="mg-dot s-${k}" aria-hidden="true"></i>${label}</span>`
+    + `<button type="button" class="ms-b" data-sm="${k}" aria-label="Log ${label.toLowerCase()} the same as ${when}: ${esc(names)}, ${kc(tk)} kcal">Same as ${when}</button></div>`
+    + `<small class="ms-n">${kc(tk)} kcal · ${fmtG(tp)}g · ${esc(names)}</small></div>`;
+}
+function sameAsLog(k) {
+  const src = sameAsSrc(); if (!src) return;
+  const g = entriesFor(src).filter(e => slotOf(e) === k); if (!g.length) return;
+  copyEntries(g, src, `${slotLabel(k)} logged · ${kc(g.reduce((a, e) => a + e.kcal, 0))} kcal`);
+}
+
+/* ---- Press and hold a food on Today: quick actions ---- */
+const LP_MS = 480, LP = { t: 0, x: 0, y: 0, fired: false };
+function lpCancel() { clearTimeout(LP.t); LP.t = 0; document.querySelectorAll('#rows .row.hold').forEach(x => x.classList.remove('hold')); }
+$('rows').addEventListener('pointerdown', ev => {
+  const r = ev.target.closest('.row[data-id]'); LP.fired = false;
+  if (!r || ev.button > 0 || ev.target.closest('[data-mi]')) return;
+  LP.x = ev.clientX; LP.y = ev.clientY; lpCancel(); r.classList.add('hold');
+  LP.t = setTimeout(() => { LP.t = 0; LP.fired = true; r.classList.remove('hold'); haptic(); safe(() => openEntryActions(r.dataset.id)); }, LP_MS);
+});
+$('rows').addEventListener('pointermove', ev => { if (LP.t && Math.hypot(ev.clientX - LP.x, ev.clientY - LP.y) > 10) lpCancel(); });
+['pointerup', 'pointercancel', 'pointerleave'].forEach(n => $('rows').addEventListener(n, lpCancel));
+$('scroller').addEventListener('scroll', lpCancel, { passive: true });
+$('rows').addEventListener('contextmenu', ev => {   // a right click on a laptop (and Android's long press) opens the same actions
+  const r = ev.target.closest('.row[data-id]'); if (!r) return;
+  ev.preventDefault(); if (LP.fired) return; lpCancel(); LP.fired = true; haptic(); openEntryActions(r.dataset.id);
+});
+const eaBtn = (id, ic, t, sub, cls = '') => `<button type="button" class="ea-b${cls}" id="${id}">${icon(ic)}<span>${t}${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+function openEntryActions(id) {
+  const d = day, e = entriesFor(d).find(x => x.id === id); if (!e) return;
+  const k = slotOf(e), lab = slotLabel(k).toLowerCase(), f = e.food, real = f && f.source !== 'entry';
+  const canPin = real && f.source !== 'meal', pinned = canPin && isPinned(f.cookOf || f.id);
+  const canPlan = real && d === todayIso() && planReady();
+  openSheet('Quick actions', `
+    <div class="food-head"><strong>${esc(e.name)}</strong><span>${esc([e.detail, `${kc(e.kcal)} kcal · ${fmtG(e.pro)}g protein`].filter(Boolean).join(' · '))}</span></div>
+    <div class="ea-move"><span class="ea-k">Move to</span><div class="chips slots" id="eaSlot" role="group" aria-label="Move to another meal">${SLOTS.map(([s, l]) => `<button class="chip" data-s="${s}" aria-pressed="${s === k}">${l}</button>`).join('')}</div></div>
+    <div class="ea-list" id="eaList">
+      ${eaBtn('eaDup', 'i-plus', 'Duplicate', `Log it again in ${lab}`)}
+      ${canPlan ? eaBtn('eaPlan', 'i-plan', 'Copy to tomorrow’s plan', `Locked in ${lab}, ready to log tomorrow`) : ''}
+      ${canPin ? eaBtn('eaPin', 'i-star', pinned ? 'Unpin' : 'Pin', pinned ? 'Take it off the top of search' : 'Keep it at the top of search') : ''}
+      ${eaBtn('eaLabel', 'i-info', 'Nutrition label', 'Everything Cut Log knows about it')}
+      ${eaBtn('eaEdit', 'i-adjust', 'Change the amount', '')}
+      ${eaBtn('eaDel', 'i-x', 'Remove from log', '', ' danger')}
+    </div>`);
+  $('eaSlot').onclick = ev => {
+    const b = ev.target.closest('[data-s]'); if (!b || b.dataset.s === k) return;
+    const to = b.dataset.s; haptic();
+    e.slot = to; if (f?.id) { S.slotPref[f.id] = to; touchMeta(); }      // like moving it in Edit: it goes there next time too
+    touchDay(d); renderTotals(); renderRows(); closeSheet();
+    toast(`Moved to ${slotLabel(to)}`, { label: 'Undo', fn: () => { e.slot = k; touchDay(d); renderTotals(); renderRows(); } });
+  };
+  $('eaDup').onclick = () => {
+    const c = JSON.parse(JSON.stringify(e)); c.id = uid(); c.at = Date.now();
+    (S.log[d] ||= []).push(c); touchDay(d); renderTotals(); renderRows(); closeSheet(); haptic();
+    toast(`Duplicated · ${kc(c.kcal)} kcal`, { label: 'Undo', fn: () => unlogEntry(c.id, d) });
+  };
+  if ($('eaPlan')) $('eaPlan').onclick = () => { haptic(); closeSheet(); planCopy(shift(todayIso(), 1), k, freshFood(f), e.qty, e.unit, e.oil || null); };
+  if ($('eaPin')) $('eaPin').onclick = () => { const on = togglePin(freshFood(f)); closeSheet(); toast(on ? 'Pinned to the top of search' : 'Unpinned'); };
+  $('eaLabel').onclick = () => { haptic(); openNutLabel(nlFromEntry(e), { label: 'Back to quick actions', fn: () => openEntryActions(id) }); };
+  $('eaEdit').onclick = () => openAmount(entryFood(e), e.food ? { qty: e.qty, unit: e.unit, oil: e.oil, adds: e.adds } : { qty: 1, unit: 'serving' }, { editId: e.id, back: { label: 'Back to quick actions', fn: () => openEntryActions(id) } });
+  $('eaDel').onclick = () => { closeSheet(); removeEntry(id); };
+}
+/* a food put in a day's plan without leaving Today (addToPlan opens Plan my day; this stays put and says where it went) */
+function planCopy(d, s, f, q, u, oil) {
+  if (!planStore().plans?.[d]) makePlan(planCtx(d));
+  let prev, prevLater;
+  const p = planEdit(d, p => { prev = p.items.map(x => ({ ...x })); prevLater = p.later ? [...p.later] : null;
+    p.items = p.items.filter(x => x.slot !== s || x.lock);   // what the app suggested for that meal makes way; foods you chose stay
+    p.items.forEach(x => { if (x.slot === s) x.lock = true; }); p.items.push({ slot: s, food: f, qty: q, unit: u, oil: oil || null, idea: false, lock: true });
+    if (p.later) { p.later = p.later.filter(x => x !== s); if (!p.later.length) delete p.later; } });
+  if (!p) { toast('Open Plan my day first.'); return; }
+  makePlan(planCtx(d)); renderPlanBtn();
+  toast(`In tomorrow’s ${slotLabel(s).toLowerCase()}`, { label: 'Undo', fn: () => planUndo(d, prev, prevLater) });
+}
+
+/* ---- The nutrition label: the classic table, with everything Cut Log knows about a food (unknown is a dash, never zero) ---- */
+/* o = {name, sub, kcal, pro, fib, fibMin (an "at least" figure), carb, fat, oilFat, food (to switch to per serving / per 100 g), amt (label of
+   the amount shown), fix (a saved food's id, to add carbs and fat)} */
+function nlFromFood(f, q, unit, oil, adds) {
+  const v = calc(f, q, unit), ok = v.kcal > 0;
+  const x = adds?.length ? addsVal(f, adds, q) : null, oilK = oil ? OIL[oil].k : 0;
+  const pf = v.fib == null && ok ? mealPartFood(mealOf(f)) : null, pv = pf && calc(pf, q, unit), pfib = pv?.fib >= 0.05 ? pv.fib : null;
+  const saved = S.foods.find(s => s.id === (f.cookOf || f.id));
+  return { name: f.name, sub: [f.brand, nsOk(f.nutri) ? `Nutri-Score ${f.nutri.toUpperCase()}` : ''].filter(Boolean).join(' · '),
+    kcal: v.kcal + oilK + (x ? x.kcal : 0), pro: v.pro + (x ? x.pro : 0), fib: v.fib, fibMin: pfib,
+    carb: x ? null : v.carb, fat: x || v.fat == null ? null : v.fat + oilK / 9, oil: oil ? OIL[oil].d : '', adds: adds?.length ? addsD(adds).slice(3) : '',
+    amt: `${fmtQty(q)} ${unitWord(f, unit, q)}`, food: f, q, unit, oilK, fix: saved && !hasMac(saved) ? saved.id : null };
+}
+function nlFromEntry(e) {
+  const f = e.food, mac = entryMac(e), saved = f && S.foods.find(s => s.id === (f.cookOf || f.id));
+  return { name: e.name, sub: [f?.brand, nsOk(f?.nutri) ? `Nutri-Score ${f.nutri.toUpperCase()}` : ''].filter(Boolean).join(' · '),
+    kcal: e.kcal, pro: e.pro, fib: entryFib(e), fibMin: entryFib(e) == null && entryFibPart(e) >= 0.05 ? entryFibPart(e) : null, carb: mac ? mac.carb : null, fat: mac ? mac.fat : null,
+    oil: e.oil ? OIL[e.oil]?.d || '' : '', adds: e.adds?.length ? addsD(e.adds).slice(3) : '', amt: e.detail || (f ? `${fmtQty(e.qty)} ${unitWord(f, e.unit, e.qty)}` : 'as logged'),
+    food: f && f.source !== 'entry' && !e.adds?.length ? freshFood(f) : null, q: e.qty, unit: e.unit, oilK: OIL[e.oil]?.k || 0, logged: true, fix: saved && !hasMac(saved) ? saved.id : null };
+}
+const nlG = (v, min) => v != null ? `${fmtG(v)} g` : min != null ? `≥ ${fmtG(min)} g` : '–';
+const nlPct = (v, of) => v != null && of > 0 && isFinite(of) ? `${Math.round(v / of * 100)}%` : '';
+function openNutLabel(o, back, view) {
+  const T = dayT(day), mt = mtCfg(), top = isFinite(T.calHi) ? T.calHi : baseT(day).calHi;
+  const f = o.food, perS = f && (f.kcalServ != null || f.servingG) && unitsFor(f).some(u => u.key === 'serving'), per100 = f && f.kcal100 != null;
+  const views = [['amt', o.logged ? 'As logged' : 'This amount'], ...(perS && !(o.unit === 'serving' && o.q === 1 && !o.oilK) ? [['serv', '1 serving']] : []), ...(per100 && !(o.unit === 'g' && o.q === 100 && !o.oilK) ? [['100', '100 g']] : [])];
+  view = views.some(x => x[0] === view) ? view : 'amt';
+  const x = view === 'amt' ? o : nlFromFood(f, view === 'serv' ? 1 : 100, view === 'serv' ? 'serving' : 'g');
+  const amt = view === 'serv' ? `1 serving${f.servingLabel || f.servingG ? ` (${servLabel(f)})` : ''}` : view === '100' ? '100 g' : o.amt;
+  const row = (k, v, pct, cls = '') => `<div class="nl-r${cls}"><span>${k} <b>${v}</b></span><span class="nl-p">${pct}</span></div>`;
+  const anyMiss = x.carb == null || x.fat == null || (x.fib == null && x.fibMin == null);
+  openSheet('Nutrition label', `
+    ${views.length > 1 ? `<div class="seg2" id="nlView" role="group" aria-label="Amount shown">${views.map(([k, l]) => `<button type="button" data-nv="${k}" aria-pressed="${k === view}">${esc(l)}</button>`).join('')}</div>` : ''}
+    <div class="nl" id="nlBox" role="table" aria-label="Nutrition label for ${esc(o.name)}">
+      <div class="nl-t">Nutrition Facts</div><div class="nl-n">${esc(o.name)}</div>${x.sub || o.sub ? `<div class="nl-s">${esc(x.sub || o.sub)}</div>` : ''}
+      <div class="nl-amt">Per ${esc(amt)}${view === 'amt' && (o.oil || o.adds) ? `<small>${esc([o.oil, o.adds && 'with ' + o.adds].filter(Boolean).join(' · '))}</small>` : ''}</div>
+      <div class="nl-cal"><span>Calories <b id="nlK">${kc(x.kcal)}</b></span><span class="nl-p nl-ph">% of your day*</span></div>
+      ${row('Fat', nlG(x.fat), mt ? nlPct(x.fat, mt.f[1]) : '', ' nl-fat')}
+      ${row('Carbohydrate', nlG(x.carb), mt ? nlPct(x.carb, mt.c[1]) : '', ' nl-carb')}
+      ${row('Fibre', nlG(x.fib, x.fibMin), nlPct(x.fib ?? x.fibMin, FIB_LO), ' nl-sub')}
+      ${row('Protein', nlG(x.pro), nlPct(x.pro, T.protein), ' nl-pro')}
+      <div class="nl-f">${esc(`*Calories ${nlPct(x.kcal, top) || '–'} of your ${kc(top)} kcal top. Protein of your ${T.protein} g target, fibre of the ${FIB_LO} g a day to aim for${mt ? `, carbs and fat of the top of your targets (${mt.c[1]} g, ${mt.f[1]} g)` : ''}.`)}</div>
+    </div>
+    ${anyMiss ? `<p class="hint" id="nlMiss">A dash means Cut Log doesn't know that number for this food yet${x.fat == null && x.carb == null && o.adds ? ' (sauces and cheeses have no carb data yet)' : ''}.</p>` : ''}
+    ${o.fix && (x.carb == null || x.fat == null) ? '<button class="btn ghost" id="nlFix">Add carbs and fat from the label</button>' : ''}`);
+  sheetBackTo(back || null);
+  if ($('nlView')) $('nlView').onclick = ev => { const b = ev.target.closest('[data-nv]'); if (!b) return; haptic(); openNutLabel(o, back, b.dataset.nv); };
+  if ($('nlFix')) $('nlFix').onclick = () => { openAddMac(o.fix); sheetBackTo({ label: 'Back to the label', fn: () => openNutLabel(o.logged ? o : nlFromFood(freshFood(o.food), o.q, o.unit, null), back, view) }); };
+}
+
+/* ---- Add several foods at once (Search and Recent): tick foods, check the amounts, add them together ---- */
+const MSEL = { on: false, list: [] };   // list: [{f, q, unit}] in the order ticked
+function selDefault(f, preset) {
+  const us = unitsFor(f); if (!us.length) return null;
+  if (preset?.unit && us.some(u => u.key === preset.unit) && preset.qty > 0) return { q: preset.qty, unit: preset.unit };
+  const u0 = usualAmounts(f)[0]; if (u0) return { q: u0.qty, unit: u0.unit };
+  const u = (us.find(x => x.key === 'piece') || us.find(x => x.key === 'serving') || us[0]).key;
+  return { q: u === 'g' ? 100 : u === 'ml' ? 250 : 1, unit: u };
+}
+const selVal = x => { const v = calc(x.f, x.q, x.unit); return v; };
+function selSum() { return MSEL.list.reduce((a, x) => { const v = selVal(x); return { k: a.k + v.kcal, p: a.p + v.pro }; }, { k: 0, p: 0 }); }
+function selMark() {
+  const r = $('results'); if (!r) return;
+  r.classList.toggle('sel-on', MSEL.on);
+  r.querySelectorAll('.item[data-i]').forEach(b => { const it = (r._items || [])[+b.dataset.i]; const on = MSEL.on && !!it && MSEL.list.some(x => x.f.id === it.f.id);
+    b.classList.toggle('picked', on); if (MSEL.on) b.setAttribute('aria-pressed', on); else b.removeAttribute('aria-pressed'); });
+  const n = MSEL.list.length, s = selSum(), go = $('qSelGo');
+  if ($('qSel')) { $('qSel').setAttribute('aria-pressed', MSEL.on); $('qSel').textContent = MSEL.on ? 'Cancel' : 'Select several'; }
+  if ($('qSelN')) $('qSelN').textContent = MSEL.on ? (n ? `${n} picked` : 'Tap foods to tick them') : '';
+  if (go) { go.hidden = !MSEL.on || !n; go.textContent = `Review ${n} food${n === 1 ? '' : 's'} · ${kc(s.k)} kcal`; }
+}
+function selToggle(it) {
+  const i = MSEL.list.findIndex(x => x.f.id === it.f.id); haptic();
+  if (i >= 0) MSEL.list.splice(i, 1);
+  else { const d0 = selDefault(it.f, it.preset); if (!d0) { toast('This food has no calorie data.'); return; } MSEL.list.push({ f: it.f, q: d0.q, unit: d0.unit }); }
+  selMark();
+}
+function openSelReview(backTo) {
+  const dn = $('dayLabel').textContent; let slot = defaultSlot(MSEL.list[0]?.f.id);
+  const rowH = (x, i) => `<div class="sel-r" data-sr="${i}"><div class="sel-n"><b>${esc(x.f.name)}</b><small id="selV-${i}"></small></div>
+    <div class="sel-a"><input type="number" inputmode="decimal" step="any" min="0" value="${fmtQty(x.q)}" data-sq="${i}" aria-label="Amount of ${esc(x.f.name)}">
+    <select data-su="${i}" aria-label="Unit for ${esc(x.f.name)}">${unitsFor(x.f).map(u => `<option value="${u.key}"${u.key === x.unit ? ' selected' : ''}>${esc(u.key === 'serving' && x.f.servingLabel ? 'serving · ' + servLabel(x.f) : u.label)}</option>`).join('')}</select>
+    <button type="button" class="sel-x" data-sx="${i}" aria-label="Take ${esc(x.f.name)} out">×</button></div></div>`;
+  openSheet(`Add ${MSEL.list.length} food${MSEL.list.length === 1 ? '' : 's'}`, `
+    <div class="result"><div><span class="num" id="selK">0</span><small>kcal</small></div><div class="pro"><span class="num" id="selP">0g</span><small>protein</small></div></div>
+    <div class="sel-list" id="selList">${MSEL.list.map(rowH).join('')}</div>
+    <p class="hint">Each starts at the amount you had last time. Change any of them here.</p>
+    ${slotChips(slot)}
+    <button class="btn" id="selAdd">Add to ${dn === 'Today' ? 'today' : esc(dn)}</button>`);
+  sheetBackTo({ label: 'Back to search', fn: backTo });
+  const upd = () => { const s = selSum(); animateNum($('selK'), s.k, undefined, 180); animateNum($('selP'), s.p, fmtP, 180);
+    MSEL.list.forEach((x, i) => { const v = selVal(x), el = $('selV-' + i); if (el) el.textContent = `${kc(v.kcal)} kcal · ${fmtG(v.pro)}g`; });
+    $('selAdd').disabled = !MSEL.list.length; };
+  upd();
+  $('selList').oninput = ev => { const q = ev.target.closest('[data-sq]'); if (!q) return; MSEL.list[+q.dataset.sq].q = parseFloat(q.value) || 0; upd(); };
+  $('selList').onchange = ev => { const u = ev.target.closest('[data-su]'); if (!u) return; const x = MSEL.list[+u.dataset.su], prev = x.unit; x.unit = u.value;
+    if (bigUnit(x.unit) !== bigUnit(prev)) { const d0 = selDefault(x.f, { qty: bigUnit(x.unit) ? (x.unit === 'ml' ? 250 : 100) : 1, unit: x.unit }); x.q = d0.q; const qi = $('selList').querySelector(`[data-sq="${u.dataset.su}"]`); if (qi) qi.value = fmtQty(x.q); }
+    upd(); };
+  $('selList').onclick = ev => { const b = ev.target.closest('[data-sx]'); if (!b) return; haptic(); MSEL.list.splice(+b.dataset.sx, 1);
+    if (!MSEL.list.length) { backTo(); return; } openSelReview(backTo); };
+  $('aSlot').onclick = ev => { const b = ev.target.closest('[data-s]'); if (!b) return; slot = b.dataset.s; haptic(); [...$('aSlot').children].forEach(c => c.setAttribute('aria-pressed', c.dataset.s === slot)); };
+  $('selAdd').onclick = () => {
+    const list = MSEL.list.filter(x => x.q > 0);
+    if (!list.length) { toast('Enter how much you had.'); return; }
+    const undos = []; let k = 0;
+    list.forEach(x => { rememberFood(x.f); pushRecent(x.f, x.q, x.unit); const r = logFood(x.f, x.q, x.unit, slot, null, null); undos.push(r.undo); k += r.v.kcal; });
+    touchMeta(); renderSettings(); MSEL.on = false; MSEL.list = []; closeSheet(); haptic();
+    toast(`Added ${list.length} food${list.length === 1 ? '' : 's'} · ${kc(k)} kcal`, { label: 'Undo', fn: () => undos.reverse().forEach(u => u()) });
+  };
+}
+
+/* ---- Fill in carbs and fat: every saved food without them, one after another, most logged first ---- */
+function macUses(id) {
+  const since = shift(todayIso(), -90); let n = 0;
+  Object.keys(S.log).forEach(d => { if (d < since) return; S.log[d].forEach(e => { const f = e.food; if (!f) return;
+    if ((f.cookOf || f.id) === id) n += 2; else if (mealOf(f)?.items?.some(it => it.food?.id === id)) n += 1; }); });
+  return n;
+}
+function macGaps(first) {
+  const fs = S.foods.filter(f => !hasMac(f) && (f.kcal100 != null || f.kcalServ != null)), u = new Map(fs.map(f => [f.id, macUses(f.id)])), lead = first || [];
+  return fs.sort((a, b) => (lead.includes(b.id) - lead.includes(a.id)) || u.get(b.id) - u.get(a.id) || a.name.localeCompare(b.name)).map(f => f.id);
+}
+function openMacFill(ids, back, st) {
+  st = st || { i: 0, done: 0, skip: 0 };
+  ids = ids.filter(id => S.foods.some(f => f.id === id));
+  while (st.i < ids.length && hasMac(S.foods.find(f => f.id === ids[st.i]))) { st.i++; st.done++; }   // filled meanwhile (a scan finding its numbers)
+  if (st.i >= ids.length) {
+    openSheet('Fill in carbs and fat', `<div class="mf-done" id="mfDone"><b>${st.done ? `Carbs and fat added to ${st.done} food${st.done === 1 ? '' : 's'}.` : 'Nothing added this time.'}</b>
+      <span>${st.skip ? `${st.skip} skipped. They stay on the list for next time.` : macGaps().length ? '' : 'Every saved food has carbs and fat now.'}</span></div>
+      <button class="btn" id="mfOk">Done</button>`);
+    sheetBackTo(back || null); $('mfOk').onclick = () => { if (back) back.fn(); else closeSheet(); }; return;
+  }
+  const f = S.foods.find(x => x.id === ids[st.i]), perServ = f.kcalServ != null || f.servingG, needFib = !hasFib(f);
+  const per = perServ ? `serving${f.servingG ? ` (${servLabel(f)})` : ''}` : '100 g', pk = calc(f, perServ ? 1 : 100, perServ ? 'serving' : 'g');
+  openSheet('Fill in carbs and fat', `
+    <p class="mf-prog" id="mfProg"><b>${st.i + 1} of ${ids.length}</b> · most logged first</p>
+    <div class="prog mf-bar" aria-hidden="true"><i style="width:${Math.round(st.i / ids.length * 100)}%"></i></div>
+    <div class="food-head"><strong id="mfName">${esc(f.name)}</strong><span>${esc([f.brand, `${kc(pk.kcal)} kcal · ${fmtG(pk.pro)}g protein per ${per}`].filter(Boolean).join(' · '))}</span></div>
+    <p class="hint">From its Nutrition Facts table, per ${esc(per)}, in grams.</p>
+    <div class="grid2 mf-in">
+      <label>Carbs<input id="mfC" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Carbohydrate"></label>
+      <label>Fat<input id="mfF" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Fat / Lipides"></label>
+      ${needFib ? '<label class="full">Fibre (optional)<input id="mfB" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Fibre / Fibres"></label>' : ''}
+    </div>
+    <p class="gwarn" id="mfWarn" hidden></p>
+    <button class="btn" id="mfSave">${st.i + 1 < ids.length ? 'Save and next' : 'Save'}</button>
+    <button class="btn ghost" id="mfSkip">Skip this one</button>`);
+  sheetBackTo(back || null);
+  setTimeout(() => $('mfC')?.focus(), 350);
+  const chk = () => {   // protein, carbs and fat should roughly add up to the calories (fibre and rounding explain small gaps)
+    const c = parseFloat($('mfC').value), ft = parseFloat($('mfF').value), w = $('mfWarn');
+    if (!(c >= 0 && ft >= 0)) { w.hidden = true; return; }
+    const est = pk.pro * 4 + c * 4 + ft * 9, gap = Math.abs(est - pk.kcal);
+    w.hidden = !(gap > Math.max(40, pk.kcal * 0.25));
+    if (!w.hidden) w.textContent = `Those add up to about ${kc(est)} kcal, but this food is ${kc(pk.kcal)} kcal per ${per}. Check you're reading the same serving.`;
+  };
+  $('mfC').oninput = chk; $('mfF').oninput = chk;
+  ['mfC', 'mfF', 'mfB'].forEach(id => $(id)?.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); const nx = { mfC: 'mfF', mfF: needFib ? 'mfB' : null, mfB: null }[id]; if (nx) $(nx).focus(); else $('mfSave').click(); } }));
+  $('mfSave').onclick = () => {
+    const c = parseFloat($('mfC').value), ft = parseFloat($('mfF').value), b = $('mfB') ? parseFloat($('mfB').value) : NaN;
+    if (!(c >= 0 && c < 1000 && ft >= 0 && ft < 1000)) { toast('Enter both numbers from the label.'); return; }
+    if (perServ) { f.carbServ = c; f.fatServ = ft; if (f.servingG) { f.carb100 = c / f.servingG * 100; f.fat100 = ft / f.servingG * 100; } }
+    else { f.carb100 = c; f.fat100 = ft; }
+    if (b >= 0 && b < 100) { if (perServ) { f.fibServ = b; if (f.servingG) f.fib100 = b / f.servingG * 100; } else f.fib100 = b; }
+    touchMeta(); renderTotals(); haptic();
+    openMacFill(ids, back, { ...st, i: st.i + 1, done: st.done + 1 });
+  };
+  $('mfSkip').onclick = () => { haptic(); openMacFill(ids, back, { ...st, i: st.i + 1, skip: st.skip + 1 }); };
+}
+
+/* ---- Optional carb and fat targets (You → Carbs and fat), off by default. Calories and protein stay the main targets ---- */
+const mtCfg = () => { const m = S.targets.mt; return m && m.on && Array.isArray(m.c) && Array.isArray(m.f) ? m : null; };
+const r5 = n => Math.round(n / 5) * 5;
+function mtSuggest(T) {
+  T = T || S.targets; const p = T.protein || 0;
+  const fl = r5(0.25 * T.calLo / 9), fh = r5(0.35 * T.calHi / 9), ch = Math.max(0, r5((T.calHi - p * 4 - fl * 9) / 4));
+  const cl = Math.min(Math.max(0, r5((T.calLo - p * 4 - fh * 9) / 4)), Math.max(0, ch - 50));
+  return { c: [cl, ch], f: [fl, fh] };
+}
+const mtStat = (v, r) => v < r[0] ? 'under' : v > r[1] ? 'over' : 'in';
+function mtBarHtml(k, v, r, atLeast) {
+  const max = Math.max(r[1] * 1.3, v * 1.05, 1), st = mtStat(v, r), cls = k === 'c' ? 'carb' : 'fat';
+  const say = st === 'in' ? 'in range' : st === 'under' ? `${kc(r[0] - v)}g under` : `${kc(v - r[1])}g over`;
+  return `<div class="mt-bar" aria-hidden="true"><i class="mt-band" style="left:${(r[0] / max * 100).toFixed(1)}%;width:${((r[1] - r[0]) / max * 100).toFixed(1)}%"></i><i class="mt-fill m-${cls}" style="width:${Math.min(100, v / max * 100).toFixed(1)}%"></i></div>
+    <p class="mt-t" id="mt-${k}">Target ${r[0]}–${r[1]}g · <span class="mt-${st}">${atLeast && st !== 'over' ? 'at least ' : ''}${say}</span></p>`;
+}
+const MT = { on: false };
+function renderMtCard() {
+  const m = S.targets.mt, on = !!mtCfg();
+  $('mtvOn').textContent = on ? 'On' : 'Off'; $('mtvOn').classList.toggle('muted', !on);
+  $('mtvCR').hidden = $('mtvFR').hidden = !on;
+  if (on) { $('mtvC').textContent = `${m.c[0]}–${m.c[1]}g a day`; $('mtvF').textContent = `${m.f[0]}–${m.f[1]}g a day`; }
+  $('mtHint').hidden = !$('mtForm').hidden;
+  $('mtHint').textContent = on ? 'Shown under More nutrients on Today and on the Trends carbs card. Calories and protein stay your main targets.'
+    : 'Optional. Calories and protein are your main targets; turn this on to see how your carbs and fat compare to a range you pick.';
+}
+function mtFormFill() {
+  const m = S.targets.mt, s = mtSuggest(), v = m && Array.isArray(m.c) ? m : s;
+  MT.on = !!mtCfg(); $('mtSw').setAttribute('aria-checked', MT.on); $('mtBox').hidden = !MT.on;
+  [['mtCL', v.c[0]], ['mtCH', v.c[1]], ['mtFL', v.f[0]], ['mtFH', v.f[1]]].forEach(([id, x]) => { $(id).value = x; });
+  $('mtSugT').textContent = `Suggested for ${kc(S.targets.calLo)}–${kc(S.targets.calHi)} kcal and ${S.targets.protein}g protein: carbs ${s.c[0]}–${s.c[1]}g, fat ${s.f[0]}–${s.f[1]}g.`;
+  $('mtWarn').hidden = true;
+}
+function openMtEdit(open) { toggleEdit('mtView', 'mtForm', open); $('mtEdit').hidden = open; if (open) mtFormFill(); renderMtCard(); }
+$('mtEdit').onclick = () => openMtEdit(true);
+$('mtCancel').onclick = () => openMtEdit(false);
+$('mtSw').onclick = () => { MT.on = !MT.on; haptic(); $('mtSw').setAttribute('aria-checked', MT.on); $('mtBox').hidden = !MT.on; if (MT.on) replay($('mtBox'), 'fade-in'); };
+$('mtUse').onclick = () => { const s = mtSuggest(); [['mtCL', s.c[0]], ['mtCH', s.c[1]], ['mtFL', s.f[0]], ['mtFH', s.f[1]]].forEach(([id, x]) => { $(id).value = x; }); haptic(); $('mtWarn').hidden = true; };
+$('mtSave').onclick = () => {
+  const n = id => Math.round(parseFloat($(id).value)), c = [n('mtCL'), n('mtCH')], f = [n('mtFL'), n('mtFH')], w = $('mtWarn');
+  if (MT.on && !(c[0] >= 0 && c[1] > c[0] && c[1] <= 1000 && f[0] >= 0 && f[1] > f[0] && f[1] <= 400)) {
+    w.hidden = false; w.textContent = 'Check the numbers: each low must be below its high (carbs up to 1,000 g, fat up to 400 g).'; return; }
+  const was = S.targets.mt, prev = S.targets;
+  S.targets = { ...S.targets, mt: MT.on ? { on: true, c, f } : was ? { ...was, on: false } : undefined };
+  if (!S.targets.mt) delete S.targets.mt;
+  touchMeta(); openMtEdit(false); renderTotals(); if (typeof tab !== 'undefined' && tab === 'trends') safe(renderTrends); haptic();
+  toast(MT.on ? 'Carb and fat targets on' : was?.on ? 'Carb and fat targets off' : 'Saved', { label: 'Undo', fn: () => { S.targets = prev; touchMeta(); renderAll(); } });
+};
+
 /* If the app was left open past midnight, jump from yesterday to the new day */
 let lastToday = todayIso();
 function checkNewDay() {

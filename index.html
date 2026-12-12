@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Cut Log</title>
-<meta name="app-v" content="141">
+<meta name="app-v" content="142">
 <!-- v63: only lets the page load code and data from the places Cut Log really uses (Firebase, the scanner and label reader, Open Food Facts, Google fonts). If the theme script just below changes, its sha256 here must change too (test AY checks). -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-cxglE2uldCp/ybpBoYGJlEJKfTyNB39uAaDq3zqChpA=' https://cdn.jsdelivr.net https://fastly.jsdelivr.net https://www.gstatic.com 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net https://fastly.jsdelivr.net; connect-src 'self' https://*.supabase.co https://world.openfoodfacts.org https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://cdn.jsdelivr.net https://fastly.jsdelivr.net https://www.gstatic.com data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; frame-src https://cutlog-5ab4e.firebaseapp.com; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <script>/* apply Light/Dark before the page draws, so it never flashes the wrong colors */
@@ -21,7 +21,7 @@ try { var cla = localStorage.getItem('cutlog.appearance'); if (cla === 'light' |
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Barlow:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=141">
+<link rel="stylesheet" href="style.css?v=142">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -115,7 +115,7 @@ try { var cla = localStorage.getItem('cutlog.appearance'); if (cla === 'light' |
     <button class="shape" id="shapeBtn" type="button" hidden><span class="shape-bar" id="shapeBar" aria-hidden="true"></span></button>
     <div class="rows" id="rows"></div>
     <details class="nut" id="nutBox" hidden><summary><span>More nutrients</span><span class="nut-s"><span id="nutSumC" hidden></span> <span id="nutSum"></span></span></summary><div class="nut-body" id="nutBody"></div></details>
-    <p class="rows-hint" id="rowsHint" hidden>Tap an entry to change the amount, move it to another meal or day, or remove it.</p>
+    <p class="rows-hint" id="rowsHint" hidden>Tap an entry to change it, or press and hold it for quick actions.</p>
     <button class="btn ghost" id="copyBtn" hidden>Copy from yesterday</button>
   </section>
 
@@ -321,6 +321,29 @@ try { var cla = localStorage.getItem('cutlog.appearance'); if (cla === 'light' |
       </form>
       </div>
     </section>
+    <section class="card" id="mtCard">
+      <div class="card-h"><h2>Carbs and fat</h2><button class="edit" id="mtEdit">Edit</button></div>
+      <div class="plist" id="mtView">
+        <div class="prow"><span class="pk">Targets</span><span class="pv" id="mtvOn">Off</span></div>
+        <div class="prow" id="mtvCR" hidden><span class="pk">Carbs</span><span class="pv" id="mtvC">–</span></div>
+        <div class="prow" id="mtvFR" hidden><span class="pk">Fat</span><span class="pv" id="mtvF">–</span></div>
+      </div>
+      <p class="hint" id="mtHint"></p>
+      <div class="pform" id="mtForm" hidden>
+        <div class="nt-row"><span class="nt-t"><b>Carb and fat targets</b><small>See how your carbs and fat compare to a range you pick.</small></span><button class="nt-sw" id="mtSw" type="button" role="switch" aria-checked="false" aria-label="Carb and fat targets"></button></div>
+        <div class="mt-box" id="mtBox" hidden>
+          <div class="grid2">
+            <label>Carbs low (g)<input id="mtCL" type="number" inputmode="numeric" min="0"></label>
+            <label>Carbs high (g)<input id="mtCH" type="number" inputmode="numeric" min="0"></label>
+            <label>Fat low (g)<input id="mtFL" type="number" inputmode="numeric" min="0"></label>
+            <label>Fat high (g)<input id="mtFH" type="number" inputmode="numeric" min="0"></label>
+          </div>
+          <p class="hint mt-sug"><span id="mtSugT"></span> <button type="button" class="linkbtn" id="mtUse">Use these</button></p>
+        </div>
+        <p class="gwarn" id="mtWarn" hidden></p>
+        <div class="pform-btns"><button class="btn" id="mtSave" type="button">Save</button><button class="btn ghost" id="mtCancel" type="button">Cancel</button></div>
+      </div>
+    </section>
     <section class="card" id="freeCard" hidden>
       <div class="card-h"><h2>Free day</h2><button class="edit" id="fdayEdit" hidden>Edit</button></div>
       <div class="plist" id="fdayView" hidden>
@@ -477,8 +500,8 @@ try { var cla = localStorage.getItem('cutlog.appearance'); if (cla === 'light' |
 <input type="file" id="photoIn" accept="image/*" capture="environment" hidden>
 <input type="file" id="photoLib" accept="image/*" hidden>
 
-<script src="firebase-config.js?v=141"></script>
-<script src="foods.js?v=141"></script>
-<script src="app.js?v=141"></script>
+<script src="firebase-config.js?v=142"></script>
+<script src="foods.js?v=142"></script>
+<script src="app.js?v=142"></script>
 </body>
 </html>

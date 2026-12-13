@@ -149,6 +149,12 @@ const TWIN_FOODS = [
   /* v121: raw boneless skinless chicken thigh (Kan, 17 Nov 2026, Costco photo of Kirkland boneless skinless thighs: "Do we have this on the app?").
      USDA FoodData Central, dark meat thigh, meat only, raw. Partner of "Chicken thigh, cooked" (Raw weight / Cooked switch). Appended so no id moves. */
   {name:"Chicken thigh, boneless skinless (raw)", alias:"thighs kirkland", kcal100:120, pro100:19.7, fib100:0, piece:110, pieceLabel:"thigh", state:"raw", twin:"Chicken thigh, cooked", cook:true},
+  /* v145: turkey (Kan, 12 Dec 2026, a frozen Lilydale young turkey with no barcode: "Add turkey too please"). USDA FoodData Central (SR Legacy):
+     whole turkey, meat and skin, raw (143 kcal, 21.6 g protein, 5.6 g fat) and roasted (189 kcal, 28.6 g, 7.4 g fat), so Cooked = raw x1.32;
+     and roasted light meat without skin (breast slices: 147 kcal, 30.1 g, 2.1 g fat). A slice is about 28 g (1 oz). Appended so no id moves. */
+  {name:"Turkey, whole (raw, with skin)", alias:"young dinde dindon bird", kcal100:143, pro100:21.6, fib100:0, state:"raw", twin:"Turkey, roasted (with skin)", cook:true},
+  {name:"Turkey, roasted (with skin)", alias:"roast dinde dindon thanksgiving christmas", kcal100:189, pro100:28.6, fib100:0, piece:28, pieceLabel:"slice", state:"cooked", twin:"Turkey, whole (raw, with skin)", cook:true},
+  {name:"Turkey breast, roasted (no skin)", alias:"white light meat dinde roast", kcal100:147, pro100:30.1, fib100:0, piece:28, pieceLabel:"slice", cook:true},
 ].map((f,i)=>({...f, id:"tw"+i, source:"built-in"}));
 BUILTIN_FOODS.push(...TWIN_FOODS);
 
@@ -281,6 +287,9 @@ const MACRO100 = {
   "Sweet potato fries (frozen, baked)":[30,8.5],
   "Potato chips":[53,35],
   "Chicken thigh, boneless skinless (raw)":[0,3.9],
+  "Turkey, whole (raw, with skin)":[0.1,5.6],
+  "Turkey, roasted (with skin)":[0.1,7.4],
+  "Turkey breast, roasted (no skin)":[0,2.1],
 };
 BUILTIN_FOODS.forEach(f => { const m = MACRO100[f.name]; if (m) { f.carb100 = m[0]; f.fat100 = m[1]; } });
 

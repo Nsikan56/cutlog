@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '144';
+const APP_V = '145';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -154,6 +154,7 @@ const PKG_PAIRS = [
   [/\b(ground|minced) (pork|lamb|veal|goat)\b|\b(pork|lamb|veal),? (ground|mince)|\b(porc|agneau|veau) hache|\bhache de (porc|agneau|veau)\b/, 'groundfat'],   // v125
   [/\bchicken breasts?\b|\bpoitrines? de poulet\b|\bturkey breasts?\b|\bpoitrines? de dinde\b|\bchicken (tenders?|tenderloins?|cutlets?|fillets?|filets?|cubes?)\b|\bfilets? de poulet\b|\bescalopes? de (poulet|dinde)\b/, 'Chicken breast (raw)'],   // v125: turkey breast, tenders, cutlets
   [/\bthighs?\b|\bhauts? de cuisses?\b|\bdrumsticks?\b|\bpilons?\b|\bchicken legs?\b|\bcuisses? de poulet\b/, 'Chicken thigh, boneless skinless (raw)'],   // v125: thighs and drumsticks (dark meat)
+  [/\b(turkey|dinde|dindon|dindonneau)\b/, 'Turkey, whole (raw, with skin)'],   // v145: any other raw turkey (a whole bird, wings, legs, a roast) uses the whole turkey pair (x1.32); ground turkey and turkey breast keep the chicken pairs above
   [/\bbasa\b|\bswai\b|\bpangasius\b/, 'Basa / swai fillet (raw)'],
   [/\bsalmon\b|\bsaumon\b/, 'Salmon, Atlantic (raw)'],
   [/\b(whiting|merlan|hake|pescada|merlu|merluza|cod|codfish|morue|cabillaud|haddock|aiglefin|pollock|pollack|goberge|tilapia|sole|flounder|plie|halibut|fletan|perch|perche|catfish|barbue|snapper|vivaneau|grouper|merou|croaker|corvina|mullet|mulet|swordfish|espadon|mahi|walleye|pickerel|turbot|monkfish|lotte|bream|dorade|sea bass|loup de mer|white ?fish|poisson blanc|fish fillets?|filets? de poisson|fish steaks?)\b/, 'Basa / swai fillet (raw)'],   // v125: lean white fish lose water like basa (USDA cod 82 -> 105, whiting 90 -> 116: about x1.29)
@@ -4415,7 +4416,7 @@ const GUIDE = [
   ['How much?', `<p class="g-lead">After you pick a food, Cut Log asks how much.</p>
     ${gStep('Pick a unit: pieces, servings, grams, cups or spoons. Drinks also take <b>ml</b> and <b>fl oz</b>.',
       'No scale? Use your hand: a <b>palm</b> of meat is about 100 g, a <b>fist</b> of rice or pasta about a cup.',
-      'Chicken, rice, pasta and other staples have a <b>Raw weight / Cooked</b> switch: pick how it was when you weighed it.',
+      'Chicken, turkey, rice, pasta and other staples have a <b>Raw weight / Cooked</b> switch: pick how it was when you weighed it.',
       'Tap <b>Add</b>. Made a mistake? Tap <b>Undo</b> on the message that pops up.')}
     ${gTip('<b>Usual</b> shows the amounts you log most for that food. One tap fills one in.')}
     ${gMore('Opened a food by mistake? The <b>‹</b> beside the title takes you back to where you were, with your search still there.', '<b>Nutrition label</b>, under the food\'s name, shows everything Cut Log knows about it, laid out like the table on a package, for the amount you picked.', 'Cooked it yourself? <b>Cooked with oil or butter?</b> adds the oil. Oil is the most common hidden source of calories.',
@@ -6875,6 +6876,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 145, d: '2026-12-12', items: ['Turkey: whole turkey, raw and roasted, with the skin, linked by the Raw weight / Cooked switch, and roasted turkey breast without skin, by the slice or by weight. A turkey you add yourself from its label (a whole bird, legs, wings) gets the switch too.'] },
   { v: 144, d: '2026-12-12', items: ['Wendy\'s is in More ideas → Eating out: 61 items (burgers, chicken sandwiches, wraps, nuggets, salads, chili, sides, breakfast and Frosty) with calories, protein, carbs, fat and fibre from Wendy\'s own Canadian nutrition data. Foods you avoid warns about them from Wendy\'s allergen lists.', 'In Eating out, the restaurant you pick stays in view in the row of names, even on a small screen.'] },
   { v: 143, d: '2026-12-12', items: ['A&W is in More ideas → Eating out: 44 items (burgers, lettuce-wrapped burgers, chicken, wraps, breakfast and sides) with calories, protein, carbs, fat and fibre from A&W\'s own menu pages. Foods you avoid warns about them from A&W\'s allergen lists.'] },
   { v: 142, d: '2026-12-12', items: ['Same as yesterday: a meal you haven\'t logged yet shows a one-tap row on Today to repeat what you had in it yesterday.',

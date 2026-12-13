@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '143';
+const APP_V = '144';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -4425,7 +4425,7 @@ const GUIDE = [
       'Switching between serving, ml and fl oz keeps the same amount (1 serving of 250 ml becomes 250 ml).')}`, 'i-spoon', 'Amounts, hand sizes, raw or cooked'],
   ['Your Today screen', `<p class="g-lead">The top of Today shows how your day is going.</p>
     ${gStep('The left ring is calories, the right ring is protein. <b>Tap the rings</b> to see what\'s <b>left</b> for today instead.',
-      '<b>What fits</b> suggests foods that fit what\'s left. It <b>learns</b> what you pick, and now and then shows a <b>New</b> idea. Swipe to <b>More ideas</b> for meals to make at home and McDonald\'s, Tim Hortons, Subway and A&W picks.',
+      '<b>What fits</b> suggests foods that fit what\'s left. It <b>learns</b> what you pick, and now and then shows a <b>New</b> idea. Swipe to <b>More ideas</b> for meals to make at home and McDonald\'s, Tim Hortons, Subway, A&W and Wendy\'s picks.',
       '<b>This week</b> shows whether you\'re under or over for the week so far, and how much you can eat today.')}
     ${gTip('A <b>protein nudge</b> shows up if protein falls behind your calories. It goes away once you catch up.')}
     ${gMore('Under each food\'s calories, <b>P · C · F</b> is its protein, carbs and fat in grams. A dash means that food has no carb or fat numbers yet. Plan my day and My meals show it too.', 'The greeting at the top sometimes turns into a line about your next meal, like <b>Shake for breakfast?</b> Tap it to log that food at your usual amount.',
@@ -5454,12 +5454,14 @@ function renderMoreIdeas() {
     const out = m.out.filter(f => MI.chain === 'all' || f.chain === MI.chain);
     list = `<div class="chips mi-ch" id="miChains" role="group" aria-label="Restaurant">${['all', ...chains].map(c => `<button class="chip" data-mc="${esc(c)}" aria-pressed="${c === MI.chain}">${c === 'all' ? 'All' : esc(c)}</button>`).join('')}</div>`
       + (out.length ? `<div class="list" id="miOut">${out.map(f => row(f, MI.chain === 'all' ? f.chain : '')).join('')}</div>` : '<p class="empty">Nothing here fits what’s left today.</p>')
-      + `<p class="hint">Numbers come from each chain’s own Canadian nutrition info, checked ${esc(chainChecked(MI.chain))}. Sauces and changes to an order add calories.${MI.chain === 'Subway' || MI.chain === 'all' ? ' ' + esc(CHAIN_INFO.Subway.note) : ''}${MI.chain === 'A&W' ? ' ' + esc(CHAIN_INFO['A&W'].note) : ''}</p>`;
+      + `<p class="hint">Numbers come from each chain’s own Canadian nutrition info, checked ${esc(chainChecked(MI.chain))}. Sauces and changes to an order add calories.${MI.chain === 'Subway' || MI.chain === 'all' ? ' ' + esc(CHAIN_INFO.Subway.note) : ''}${MI.chain !== 'all' && MI.chain !== 'Subway' && CHAIN_INFO[MI.chain] && CHAIN_INFO[MI.chain].note ? ' ' + esc(CHAIN_INFO[MI.chain].note) : ''}</p>`;
   }
   box.innerHTML = `<p class="hint mi-left" id="miLeft">Fits the ${kc(left)} kcal${proLeft ? ` and ${proLeft}g protein` : ''} you have left today, most protein per calorie first. Only picks with real protein (${IDEA_MIN_PRO}g or more, and ${IDEA_MIN_DENS}g per 100 kcal).</p>`
     + (m.late ? '<p class="mi-late" id="miLate">It’s evening, so lighter high-protein snacks come first.</p>' : '')
     + `<div class="seg2 mi-tabs" id="miTabs" role="group" aria-label="Where"><button type="button" data-mt="home" aria-pressed="${MI.tab === 'home'}">Make at home <small>${m.home.length}</small></button><button type="button" data-mt="out" aria-pressed="${MI.tab === 'out'}">Eating out <small>${m.out.length}</small></button></div>`
     + (MI.tab === 'home' ? `<div class="list" id="miHome">${list}</div><p class="hint">Made from Cut Log’s built-in foods. Tap one to log it, or save it as one of your meals and change it to suit you.</p>` : list);
+  const on = box.querySelector('#miChains [aria-pressed=true]'), chRow = on && on.parentElement;   // v144: keep the picked restaurant in view
+  if (on && chRow.scrollWidth > chRow.clientWidth) chRow.scrollLeft = Math.max(0, on.offsetLeft - chRow.offsetLeft - (chRow.clientWidth - on.offsetWidth) / 2);
 }
 /* How much? for a home idea or a chain item: what's in it, or where the numbers come from */
 function moreNote(f) {
@@ -5621,8 +5623,70 @@ const DT_FOODS = {
   "A&W Sweet Potato Fries": ["sesame?", "milk?", "gluten?", "soy?", "egg", "fish?", "sulphite?", "mustard"],
   "A&W Onion Rings": ["sesame?", "milk?", "gluten", "soy?", "egg?", "fish?", "shellfish?", "sulphite?", "mustard?"],
   "A&W Poutine": ["treenut?", "sesame?", "milk", "gluten?", "soy?", "egg?", "fish?", "shellfish?", "sulphite?", "mustard?"],
+  // v144: Wendy's, from the allergens Wendy's lists for each item and the meats in its ingredients
+  "Wendy's Dave's Single": ["beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Dave's Double": ["beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Dave's Triple": ["beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Baconator": ["pork", "beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Son of Baconator": ["pork", "beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Bacon Deluxe Single": ["pork", "beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Bacon Deluxe Double": ["pork", "beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Double Stack": ["beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Double Jr. Bacon Cheeseburger": ["pork", "beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Jr. Hamburger Deluxe": ["beef", "egg", "gluten", "mustard"],
+  "Wendy's Jr. Cheeseburger Deluxe": ["beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Jr. Bacon Cheeseburger": ["pork", "beef", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Cheesy Cheddarburger": ["beef", "milk", "gluten", "soy"],
+  "Wendy's Classic Chicken Sandwich": ["poultry", "egg", "gluten", "mustard"],
+  "Wendy's Spicy Chicken Sandwich": ["poultry", "egg", "gluten", "mustard"],
+  "Wendy's Buffalo Chicken Sandwich": ["poultry", "milk", "egg", "gluten"],
+  "Wendy's Spicy Buffalo Chicken Sandwich": ["poultry", "milk", "egg", "gluten", "mustard"],
+  "Wendy's Classic Asiago Ranch Chicken Club": ["pork", "poultry", "milk", "egg", "gluten"],
+  "Wendy's Spicy Asiago Ranch Chicken Club": ["pork", "poultry", "milk", "egg", "gluten", "mustard"],
+  "Wendy's Crispy Chicken Sandwich": ["poultry", "egg", "gluten", "mustard"],
+  "Wendy's Chicken Strips, 3 pieces": ["poultry", "gluten"],
+  "Wendy's Chicken Strips, 5 pieces": ["poultry", "gluten"],
+  "Wendy's Crispy Chicken Nuggets, 6 pieces": ["poultry", "gluten"],
+  "Wendy's Crispy Chicken Nuggets, 10 pieces": ["poultry", "gluten"],
+  "Wendy's Grilled Chicken Wrap": ["poultry", "milk", "egg", "gluten"],
+  "Wendy's Spicy Chicken Wrap": ["poultry", "milk", "egg", "gluten", "mustard"],
+  "Wendy's Classic Chicken Wrap": ["poultry", "milk", "egg", "gluten"],
+  "Wendy's Cobb Salad": ["pork", "poultry", "milk", "egg", "gluten", "mustard"],
+  "Wendy's Grilled Caesar Salad": ["pork", "poultry", "milk", "egg", "gluten", "fish", "mustard"],
+  "Wendy's Apple Pecan Chicken Salad": ["poultry", "milk", "soy", "treenut"],
+  "Wendy's Taco Salad": ["beef", "milk", "gluten?", "soy"],
+  "Wendy's Caesar Side Salad": ["pork", "milk", "egg", "gluten", "fish", "mustard"],
+  "Wendy's Fries, small": [],
+  "Wendy's Fries, medium": [],
+  "Wendy's Fries, large": [],
+  "Wendy's Baconator Fries": ["pork", "milk"],
+  "Wendy's Poutine, small": ["poultry", "milk", "gluten", "soy"],
+  "Wendy's Poutine": ["poultry", "milk", "gluten", "soy"],
+  "Wendy's Bacon Poutine": ["pork", "poultry", "milk", "gluten", "soy"],
+  "Wendy's Chili, small": ["beef", "milk", "gluten", "soy"],
+  "Wendy's Chili, large": ["beef", "milk", "gluten", "soy"],
+  "Wendy's Plain Baked Potato": [],
+  "Wendy's Sour Cream & Chive Baked Potato": ["milk"],
+  "Wendy's Apple Bites": [],
+  "Wendy's Breakfast Baconator": ["pork", "milk", "egg", "gluten", "soy"],
+  "Wendy's Bacon, Egg & Swiss Croissant": ["pork", "milk", "egg", "gluten", "soy"],
+  "Wendy's Sausage, Egg & Swiss Croissant": ["pork", "milk", "egg", "gluten", "soy"],
+  "Wendy's Egg & Cheese Croissant": ["milk", "egg", "gluten", "soy"],
+  "Wendy's Bacon, Egg & Cheese Classic": ["pork", "milk", "egg", "gluten", "soy"],
+  "Wendy's Sausage, Egg & Cheese Classic": ["pork", "milk", "egg", "gluten", "soy"],
+  "Wendy's Egg & Cheese Classic": ["milk", "egg", "gluten", "soy"],
+  "Wendy's Egg BLT": ["pork", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Bacon Breakfast Wrap": ["pork", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Sausage Breakfast Wrap": ["pork", "milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Egg & Cheese Breakfast Wrap": ["milk", "egg", "gluten", "soy", "mustard"],
+  "Wendy's Seasoned Potatoes, small": [],
+  "Wendy's Seasoned Potatoes, medium": [],
+  "Wendy's Chocolate Frosty, junior": ["milk"],
+  "Wendy's Chocolate Frosty, small": ["milk"],
+  "Wendy's Chocolate Frosty, medium": ["milk"],
+  "Wendy's Vanilla Frosty, small": ["milk"],
 };
-const DT_FULL = ['A&W'];   // v143: chains whose DT_FOODS entries come from their own allergen tables and ingredients, not just extras
+const DT_FULL = ['A&W', "Wendy's"];   // v143: chains whose DT_FOODS entries come from their own allergen tables and ingredients, not just extras
 const OFF_ALG = { milk: 'milk', gluten: 'gluten', eggs: 'egg', soybeans: 'soy', peanuts: 'peanut', nuts: 'treenut', 'sesame-seeds': 'sesame', fish: 'fish', crustaceans: 'shellfish',
   molluscs: 'shellfish', mustard: 'mustard', 'sulphur-dioxide-and-sulphites': 'sulphite' };
 const OFF_DIET_FIELDS = 'allergens_tags,traces_tags,ingredients_analysis_tags,labels_tags';
@@ -6811,6 +6875,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 144, d: '2026-12-12', items: ['Wendy\'s is in More ideas → Eating out: 61 items (burgers, chicken sandwiches, wraps, nuggets, salads, chili, sides, breakfast and Frosty) with calories, protein, carbs, fat and fibre from Wendy\'s own Canadian nutrition data. Foods you avoid warns about them from Wendy\'s allergen lists.', 'In Eating out, the restaurant you pick stays in view in the row of names, even on a small screen.'] },
   { v: 143, d: '2026-12-12', items: ['A&W is in More ideas → Eating out: 44 items (burgers, lettuce-wrapped burgers, chicken, wraps, breakfast and sides) with calories, protein, carbs, fat and fibre from A&W\'s own menu pages. Foods you avoid warns about them from A&W\'s allergen lists.'] },
   { v: 142, d: '2026-12-12', items: ['Same as yesterday: a meal you haven\'t logged yet shows a one-tap row on Today to repeat what you had in it yesterday.',
     'Press and hold a food on Today for quick actions: move it to another meal, duplicate it, copy it to tomorrow\'s plan, pin it, see its nutrition label or remove it.',

@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '145';
+const APP_V = '146';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -4444,7 +4444,7 @@ const GUIDE = [
     ${gTip('Not sure what dinner will be? Tap <b>Decide later</b>. Room is kept for it, and you log it when you know.')}
     ${gMore('Tap <b>Lock</b> beside a meal\'s name to keep it as it is when you Shuffle. <b>Locked</b> means it stays; tap it to let it change again.', 'Signed in, your plan is the same on your phone and laptop: change it on one and the other follows.',
       'On Today, a food you tap also has <b>Log just this now</b>, to log only that food.',
-      'It follows your <b>Meal times</b> (You → Meal times). In the hour before your latest meal it keeps what\'s left light, so it doesn\'t hurt your sleep.',
+      'The <b>rings</b> show the plan against your targets, with its <b>carbs and fat</b> under them. Each meal shows its carbs (C).', 'It follows your <b>Meal times</b> (You → Meal times). In the hour before your latest meal it keeps what\'s left light, so it doesn\'t hurt your sleep.',
       'A planned meal that\'s past its time shows as <b>Late</b> until you log it or skip it.',
       'After your latest meal time, today\'s plan folds away; tap <b>See today\'s plan</b> on Today to look back at it.',
       'Logged something by mistake? Logged meals list their foods: tap a food\'s × to take it back out.',
@@ -6297,6 +6297,52 @@ function planPastHtml(d, p) {
   }).join('');
   return `<details class="pl-past" id="plPast"${PL.peek ? ' open' : ''}><summary>See today’s plan</summary><div class="pl-pbody"><p class="hint" id="plPastSum">Planned <b>${kc(plan.kcal)} kcal · ${fmtG(plan.pro)}g</b>. You ate <b>${kc(ate.kcal)} kcal · ${fmtG(ate.pro)}g</b>.</p>${groups}</div></details>`;
 }
+/* =================== v146: PLAN MY DAY RINGS, CARBS AND FAT ===================
+   Kan, 12 Dec 2026 (his Plan my day screenshot: two tiles, 1,972 kcal planned and 199g protein planned): "Plan my day should also show
+   carbs and or fat but mostly carbs and maybe have them all in ring format?" He agreed to: the two tiles become rings like Today's
+   (calories and protein against the day's targets), a slim carbs and fat row under them (against your ranges when You → Carbs and fat
+   is on), and each meal's carbs in its header. Carbs and fat only add up when the foods with carb data make up most of the plan
+   (MAC_COVER, like More nutrients). Worked out when shown, nothing stored. */
+const planItemMac = x => entryMac({ food: x.food, qty: x.qty, unit: x.unit, kcal: planVal(x).kcal, oil: x.oil });
+function planRingsHtml(tot, T, pw, later) {
+  const k = Math.round(tot.kcal), p = Math.round(tot.pro), hi = T.calHi, lo = T.calLo, tl = 1.2;
+  const lt = later.length ? ` for ${later.length > 1 ? 'the rest' : slotLabel(later[0]).toLowerCase()}` : '';   // room kept for a meal left for later, not a shortfall
+  const over = k > hi, kSay = k < lo ? (lt ? `${kc(lo - k)}+ left${lt}` : `${kc(lo - k)} under range`) : over ? `${kc(k - hi)} over range` : 'in range ✓';
+  const pSay = p >= T.protein ? 'target hit ✓' : lt ? `${T.protein - p}g left${lt}` : `${T.protein - p}g short`;
+  const arc = (f, cls, extra = '') => `<circle cx="60" cy="60" r="52" class="${cls}" style="stroke-dasharray:${RING_C};stroke-dashoffset:${(RING_C * (1 - Math.max(0, Math.min(1, f)))).toFixed(1)}"${extra}/>`;
+  const ring = (cls, f, tick, num, lab, say, ok, aria) => `<div class="pl-ring ${cls}" role="img" aria-label="${aria}"><span class="pl-rw"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" class="track"/>${arc(f, 'fill')}${tick}</svg>`
+    + `<span class="pl-rc"><span class="num">${num}</span><small>${lab}</small></span></span><span class="pl-rs${ok ? ' ok' : ''}">${say}</span></div>`;
+  const tick = `<circle cx="60" cy="60" r="52" class="tick" style="stroke-dasharray:${tl} ${RING_C};stroke-dashoffset:${(-(RING_C * lo / hi) + tl / 2).toFixed(1)}"/>`;
+  return `<div class="pl-rings" id="plSum">${ring('pl-rk' + (over ? ' over' : ''), k / hi, tick, kc(tot.kcal), 'kcal' + pw, kSay, k >= lo && !over, `${kc(tot.kcal)} kcal${pw}, ${kSay}. Target ${kc(lo)} to ${kc(hi)}`)}`
+    + `${ring('pl-rp', p / T.protein, '', fmtG(tot.pro) + 'g', 'protein' + pw, pSay, p >= T.protein, `${fmtG(tot.pro)}g protein${pw}, ${pSay}. Target ${T.protein}g`)}</div>`;
+}
+/* the plan's carbs and fat: what's logged today plus what's planned (meals left for later aren't known yet) */
+function planMacs(ctx, items) {
+  let carb = 0, fat = 0, known = 0, total = 0, knownK = 0, totK = 0;
+  const add = (m, k) => { total++; totK += k || 0; if (m) { carb += m.carb; fat += m.fat; known++; knownK += k || 0; } };
+  if (ctx.isToday) ctx.es.forEach(e => add(entryMac(e), e.kcal));
+  items.forEach(x => add(planItemMac(x), planVal(x).kcal));
+  return { carb, fat, known, total, enough: known > 0 && knownK >= MAC_COVER * totK };
+}
+function planMacHtml(ctx, items, later) {
+  const m = planMacs(ctx, items); if (!m.total) return '';
+  const lt = later.length ? `<span class="pl-ml">Not counting ${later.map(x => slotLabel(x).toLowerCase()).join(' and ')}</span>` : '';
+  if (!m.enough) return `<div class="pl-mac" id="plMac"><div class="pl-mr"><span><b class="pcf-c">Carbs</b> –</span><span><b class="pcf-f">Fat</b> –</span></div><span class="pl-ml" id="plMacN">Not enough carb data in this plan to add up.</span></div>`;
+  const ge = m.known < m.total ? '≥' : '', mt = mtCfg();
+  const bar = (k, v, r) => mtBarHtml(k, v, r, !!ge).replace(`id="mt-${k}"`, `id="plMt-${k}"`);
+  return `<div class="pl-mac" id="plMac"><div class="pl-mr"><span><b class="pcf-c">Carbs</b> <span id="plCarb">${ge}${Math.round(m.carb)}g</span></span><span><b class="pcf-f">Fat</b> <span id="plFat">${ge}${Math.round(m.fat)}g</span></span></div>`
+    + (mt ? `<div class="pl-mb">${bar('c', m.carb, mt.c)}</div><div class="pl-mb">${bar('f', m.fat, mt.f)}</div>` : '') + lt + '</div>';
+}
+/* a meal's carbs in its header ("603 kcal · 65g P · 36g C"), when every food in it has carb data and it fits on one line */
+function planHdC(g) {
+  const ms = g.map(planItemMac); if (!ms.length || ms.some(m => !m)) return '';
+  return `<span class="pl-hc"> <b class="pcf-p">P</b> · ${Math.round(ms.reduce((a, m) => a + m.carb, 0))}g <b class="pcf-c">C</b></span>`;
+}
+function planHdFit() {
+  document.querySelectorAll('#plWrap .pl-hc').forEach(c => { const h = c.closest('.mg-h'); c.hidden = true; const h0 = h.getBoundingClientRect().height;
+    c.hidden = false; if (h.getBoundingClientRect().height > h0 + 2 || h.scrollWidth > h.clientWidth + 1) c.hidden = true; });
+}
+addEventListener('resize', () => { if ($('plWrap')) safe(planHdFit); });
 function renderPlan() {
   const box = $('plWrap'); if (!box) return;
   const d = planDay(), ctx = planCtx(d), T = ctx.T;
@@ -6340,7 +6386,8 @@ function renderPlan() {
       : `<p class="hint" id="plNote">${proOk ? '' : `The most protein ${anyLock ? 'this plan can reach with your locked meals' : 'your foods reach in this range'} is about ${fmtG(tot.pro)}g. A shake or egg whites would close the gap. `}${inR ? '' : `This is as close to ${kc(T.calLo)}–${kc(T.calHi)} kcal as ${anyLock ? 'your locked meals leave room for' : 'your foods allow'}.`}</p>`;
   } else note = `<p class="hint" id="plNote">${rebuilt === true ? 'Re-planned for your new targets. ' : ''}Built from the meals and foods you've logged in the last 4 weeks, at your usual amounts.</p>`;
   const pw = later.length ? ' planned' : '';
-  const sum = `<div class="result" id="plSum"><div><span class="num">${kc(tot.kcal)}</span><small>kcal${pw}</small></div><div class="pro"><span class="num">${fmtG(tot.pro)}g</span><small>protein${pw}</small></div></div><p class="hint pl-target" id="plTarget">${T.pbDay ? `<b id="plPb">Paying back ${kc(T.pbDay.eff)} kcal.</b> ` : ''}${T.fday ? `<b id="plFree">✦ Free day${T.fday.extra > 0 ? '' : ', no limit'}.</b> ` : ''}${T.fday && !(T.fday.extra > 0) ? 'Planned on your usual range; add what you like. Targets' : 'Your targets'}: ${kc(T.calLo)}–${kc(T.calHi)} kcal and ${T.protein}g protein${ctx.isToday && ctx.done.length ? ', counting what you’ve logged' : ''}${later.length ? `, with room kept for ${names(later)}` : ''}.</p>`;
+  const sum = planRingsHtml(tot, T, pw, later) + planMacHtml(ctx, items, later);
+  const tgt = `<p class="hint pl-target" id="plTarget">${T.pbDay ? `<b id="plPb">Paying back ${kc(T.pbDay.eff)} kcal.</b> ` : ''}${T.fday ? `<b id="plFree">✦ Free day${T.fday.extra > 0 ? '' : ', no limit'}.</b> ` : ''}${T.fday && !(T.fday.extra > 0) ? 'Planned on your usual range; add what you like. Targets' : 'Your targets'}: ${kc(T.calLo)}–${kc(T.calHi)} kcal and ${T.protein}g protein${ctx.isToday && ctx.done.length ? ', counting what you’ve logged' : ''}${later.length ? `, with room kept for ${names(later)}` : ''}.</p>`;
   const groups = SLOTS.map(([s, label]) => {
     if (ctx.done.includes(s)) { const g = ctx.es.filter(e => slotOf(e) === s), k = g.reduce((a, e) => a + e.kcal, 0), pr = g.reduce((a, e) => a + e.pro, 0);
       const lr = g.map(e => `<div class="meal-row"><div class="item"><span class="nm">${esc(e.name)}${hasIngs(e.food) && entryIngs(e) ? `<button class="mi-b" type="button" data-pmu="${esc(e.id)}" aria-label="What's in ${esc(e.name)}">${icon('i-info')}</button>` : ''}<small>${esc(e.detail || '')}</small></span><span class="meta">${kc(e.kcal)} kcal${entryPcf(e)}</span></div><button class="x" data-pu="${esc(e.id)}" aria-label="Take ${esc(e.name)} back out">${icon('i-x')}</button></div>`).join('');   // v95
@@ -6358,16 +6405,17 @@ function renderPlan() {
     const rows = g.map(x => { const y = planVal(x), amt = `${fmtQty(x.qty)} ${unitWord(x.food, x.unit, x.qty)}${x.oil ? ` · ${OIL[x.oil].d}` : ''}`;
       const btn = `<button class="item" data-pi="${x.i}" aria-label="${esc(x.food.name)}, ${esc(amt)}. Tap to change it"><span class="nm">${esc(x.food.name)}${(pe => pe && entryIngs(pe) ? `<span class="mi-b" role="button" tabindex="0" data-pmp="${x.i}" aria-label="What's in ${esc(x.food.name)}">${icon('i-info')}</span>` : '')(planMealEntry(x))}${x.idea ? '<i class="pl-tag">Idea</i>' : ''}<small>${esc(amt)}</small>${avBadge(x.food)}</span><span class="meta">${kc(y.kcal)} kcal${pcfHtml(y.pro, entryMac({ food: x.food, qty: x.qty, unit: x.unit, kcal: y.kcal, oil: x.oil }))}</span></button>`;
       return `<div class="meal-row">${btn}<button class="x" data-px="${x.i}" aria-label="Take ${esc(x.food.name)} out">${icon('i-x')}</button></div>`; }).join('');   // v112: every food, suggested or chosen
-    if (isLate) return `<div class="pl-slot pl-late" data-slot="${s}"><div class="mg-h"><span>${label}<i class="pl-tag">Late</i></span><span class="mg-t">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g</span></div><p class="hint pl-room" id="plLate-${s}">Past your usual ${label.toLowerCase()} time, so it stays as planned. Still having it? Log it when you do. If not, skip it and the rest is re-planned.</p><div class="list">${rows}</div>`
+    if (isLate) return `<div class="pl-slot pl-late" data-slot="${s}"><div class="mg-h"><span>${label}<i class="pl-tag">Late</i></span><span class="mg-t">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g${planHdC(g)}</span></div><p class="hint pl-room" id="plLate-${s}">Past your usual ${label.toLowerCase()} time, so it stays as planned. Still having it? Log it when you do. If not, skip it and the rest is re-planned.</p><div class="list">${rows}</div>`
       + `<button class="btn ghost pl-log" data-pl="${s}">Log ${label.toLowerCase()} · ${kc(v.kcal)} kcal</button><div class="pl-acts"><button class="linkbtn" data-psk="${s}">Skip ${label.toLowerCase()}</button></div></div>`;
     const lk = `<button type="button" class="pl-lk" data-pk="${s}" aria-pressed="${lock}" aria-label="${lock ? `${label} is locked: Shuffle leaves it alone. Tap to unlock` : `Lock ${label.toLowerCase()} so Shuffle leaves it alone`}">${icon(lock ? 'i-lock' : 'i-unlock')}${lock ? 'Locked' : 'Lock'}</button>`;   // v112: the lock is a switch in the header
-    return `<div class="pl-slot${lock ? ' pl-locked' : ''}" data-slot="${s}"><div class="mg-h"><span class="pl-hl"><span>${label}</span>${lk}</span><span class="mg-t">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g</span></div><div class="list">${rows}</div>`
+    return `<div class="pl-slot${lock ? ' pl-locked' : ''}" data-slot="${s}"><div class="mg-h"><span class="pl-hl"><span>${label}</span>${lk}</span><span class="mg-t">${kc(v.kcal)} kcal · ${fmtG(v.pro)}g${planHdC(g)}</span></div><div class="list">${rows}</div>`
       + (ctx.isToday ? `<button class="btn ghost pl-log" data-pl="${s}">Log ${label.toLowerCase()} · ${kc(v.kcal)} kcal</button>` : '')
       + `<div class="pl-btns"><button type="button" class="pl-btn" data-pc="${s}">${icon('i-plus')}Add food</button><button type="button" class="pl-btn" data-plt="${s}">${icon('i-clock')}Decide later</button></div></div>`;
   }).join('');
-  box.innerHTML = tabs + sum + note + groups
+  box.innerHTML = tabs + sum + tgt + note + groups
     + (ctx.open.some(s => !later.includes(s)) && !(ctx.isToday && ctx.base.kcal >= T.calHi) ? `<button class="btn ghost" id="plShuffle">Shuffle${anyLock ? ' the unlocked meals' : ': another plan'}</button>` : '')
     + `<p class="hint" id="plHint">${ctx.isToday ? '' : 'Tomorrow this plan opens on Today, so you can log each meal as you eat it. '}Tap a food to change it, or its × to take it out. A meal you change is locked, so Shuffle leaves it alone.</p>`;   // v112
+  planHdFit();
 }
 function logPlanSlot(s) {
   const p = planStore().plans?.[todayIso()]; if (!p || day !== todayIso()) return;
@@ -6876,6 +6924,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 146, d: '2026-12-13', items: ['Plan my day shows your planned calories and protein as rings, like Today, with whether they land in your range. Under them are the plan\'s carbs and fat (against your ranges, if you set them in You → Carbs and fat), and each meal shows its carbs next to its calories and protein.'] },
   { v: 145, d: '2026-12-12', items: ['Turkey: whole turkey, raw and roasted, with the skin, linked by the Raw weight / Cooked switch, and roasted turkey breast without skin, by the slice or by weight. A turkey you add yourself from its label (a whole bird, legs, wings) gets the switch too.'] },
   { v: 144, d: '2026-12-12', items: ['Wendy\'s is in More ideas → Eating out: 61 items (burgers, chicken sandwiches, wraps, nuggets, salads, chili, sides, breakfast and Frosty) with calories, protein, carbs, fat and fibre from Wendy\'s own Canadian nutrition data. Foods you avoid warns about them from Wendy\'s allergen lists.', 'In Eating out, the restaurant you pick stays in view in the row of names, even on a small screen.'] },
   { v: 143, d: '2026-12-12', items: ['A&W is in More ideas → Eating out: 44 items (burgers, lettuce-wrapped burgers, chicken, wraps, breakfast and sides) with calories, protein, carbs, fat and fibre from A&W\'s own menu pages. Foods you avoid warns about them from A&W\'s allergen lists.'] },

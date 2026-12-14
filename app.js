@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '146';
+const APP_V = '147';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -4446,7 +4446,7 @@ const GUIDE = [
       'On Today, a food you tap also has <b>Log just this now</b>, to log only that food.',
       'The <b>rings</b> show the plan against your targets, with its <b>carbs and fat</b> under them. Each meal shows its carbs (C).', 'It follows your <b>Meal times</b> (You → Meal times). In the hour before your latest meal it keeps what\'s left light, so it doesn\'t hurt your sleep.',
       'A planned meal that\'s past its time shows as <b>Late</b> until you log it or skip it.',
-      'After your latest meal time, today\'s plan folds away; tap <b>See today\'s plan</b> on Today to look back at it.',
+      'After your latest meal time, today\'s plan folds away; tap <b>See today\'s plan</b> on Today to look back at it, ⓘ included.',
       'Logged something by mistake? Logged meals list their foods: tap a food\'s × to take it back out.',
       'Ate something else? It offers to re-plan the rest of the day.',
       'Eating at different times today? Switch the day to <b>Off day</b> at the top (once off-day times are set up).',
@@ -6163,9 +6163,11 @@ function openPlan(tab) {
   renderPlan();
   sheetBody.onkeydown = e => { const m = e.target.closest?.('[data-pmp]'); if (m && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); m.click(); } };   // v116
   sheetBody.onclick = e => {
-    const mu = e.target.closest('[data-pmu]'), mp = e.target.closest('[data-pmp]');      // v116: what's in a meal
-    if (mu || mp) { e.stopPropagation(); haptic(); const tb = PL.tab, back = () => openPlan(tb);
-      if (mu) openMealInfo(mu.dataset.pmu, { d: todayIso(), back });
+    const mu = e.target.closest('[data-pmu]'), mp = e.target.closest('[data-pmp]'), pm = e.target.closest('[data-ppm]');      // v116: what's in a meal
+    if (mu || mp || pm) { e.stopPropagation(); haptic(); const tb = PL.tab, past = !!e.target.closest('#plPast'), st = sheetBody.scrollTop;
+      const back = () => { openPlan(tb); if (past) sheetBody.scrollTop = st; };   // v147: back to the same spot in today's plan
+      if (pm) { const x = planStore().plans?.[todayIso()]?.items?.[+pm.dataset.ppm], pe = x && planMealEntry(x); if (pe) openMealInfo(pe, { planned: x.slot, back }); }   // v147: read-only, no Change ingredients
+      else if (mu) openMealInfo(mu.dataset.pmu, { d: todayIso(), back });
       else { const d = planDay(), x = planStore().plans?.[d]?.items?.[+mp.dataset.pmp], pe = x && planMealEntry(x); if (pe) openMealInfo(pe, { planned: x.slot, back, pd: d, pi: +mp.dataset.pmp }); }
       return; }
     const t = e.target.closest('[data-pt]'), lg = e.target.closest('[data-pl]'), it = e.target.closest('[data-pi]');
@@ -6287,12 +6289,15 @@ function planPastHtml(d, p) {
   if (!its.length || !slots.length) return '';
   const sumOf = list => list.reduce((a, v) => ({ kcal: a.kcal + v.kcal, pro: a.pro + v.pro }), { kcal: 0, pro: 0 });
   const plan = sumOf(its.map(planVal)), ate = sumOf(es);
-  const row = (n, sub, k, g) => `<div class="item"><span class="nm">${esc(n)}<small>${esc(sub)}</small></span><span class="meta">${kc(k)} kcal · ${fmtG(g)}g</span></div>`;
+  /* v147 (Kan, 13 Dec, 9 pm: "after the kitchen closes I should be able to see the ingredients of the meals too"): a built meal here gets
+     the same ⓘ as the live plan: a logged one opens what was logged (data-pmu), a planned one the saved meal at the planned amount (data-ppm) */
+  const info = (n, attr) => attr ? `<button class="mi-b" type="button" ${attr} aria-label="What's in ${esc(n)}">${icon('i-info')}</button>` : '';
+  const row = (n, sub, k, g, attr) => `<div class="item"><span class="nm">${esc(n)}${info(n, attr)}<small>${esc(sub)}</small></span><span class="meta">${kc(k)} kcal · ${fmtG(g)}g</span></div>`;
   const groups = slots.map(([s, label]) => {
     const g = its.filter(x => x.slot === s), le = es.filter(e => slotOf(e) === s), lv = sumOf(le), pv = sumOf(g.map(planVal));
     const tag = le.length ? `<span class="mg-t pl-ok">Logged ✓ · ${kc(lv.kcal)} kcal · ${fmtG(lv.pro)}g</span>` : `<span class="mg-t">Not logged · ${kc(pv.kcal)} kcal</span>`;
-    const rows = g.length ? g.map(x => { const v = planVal(x); return row(x.food.name, `${fmtQty(x.qty)} ${unitWord(x.food, x.unit, x.qty)}${x.oil ? ` · ${OIL[x.oil].d}` : ''}`, v.kcal, v.pro); }).join('')
-      : le.map(e => row(e.name, e.detail || '', e.kcal, e.pro)).join('');
+    const rows = g.length ? g.map(x => { const v = planVal(x), pe = planMealEntry(x); return row(x.food.name, `${fmtQty(x.qty)} ${unitWord(x.food, x.unit, x.qty)}${x.oil ? ` · ${OIL[x.oil].d}` : ''}`, v.kcal, v.pro, pe && entryIngs(pe) ? `data-ppm="${its.indexOf(x)}"` : ''); }).join('')
+      : le.map(e => row(e.name, e.detail || '', e.kcal, e.pro, hasIngs(e.food) && entryIngs(e) ? `data-pmu="${esc(e.id)}"` : '')).join('');
     return `<div class="pl-pslot" data-slot="${s}"><div class="mg-h"><span>${label}</span>${tag}</div>${g.length || !le.length ? '' : '<p class="hint pl-pnote">Not in the plan; what you logged:</p>'}<div class="list">${rows}</div></div>`;
   }).join('');
   return `<details class="pl-past" id="plPast"${PL.peek ? ' open' : ''}><summary>See today’s plan</summary><div class="pl-pbody"><p class="hint" id="plPastSum">Planned <b>${kc(plan.kcal)} kcal · ${fmtG(plan.pro)}g</b>. You ate <b>${kc(ate.kcal)} kcal · ${fmtG(ate.pro)}g</b>.</p>${groups}</div></details>`;
@@ -6924,6 +6929,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 147, d: '2026-12-13', items: ['Plan my day: after your latest meal time, See today\'s plan shows the ⓘ on built meals too, so you can still check what was in them. Back takes you to the same spot.'] },
   { v: 146, d: '2026-12-13', items: ['Plan my day shows your planned calories and protein as rings, like Today, with whether they land in your range. Under them are the plan\'s carbs and fat (against your ranges, if you set them in You → Carbs and fat), and each meal shows its carbs next to its calories and protein.'] },
   { v: 145, d: '2026-12-12', items: ['Turkey: whole turkey, raw and roasted, with the skin, linked by the Raw weight / Cooked switch, and roasted turkey breast without skin, by the slice or by weight. A turkey you add yourself from its label (a whole bird, legs, wings) gets the switch too.'] },
   { v: 144, d: '2026-12-12', items: ['Wendy\'s is in More ideas → Eating out: 61 items (burgers, chicken sandwiches, wraps, nuggets, salads, chili, sides, breakfast and Frosty) with calories, protein, carbs, fat and fibre from Wendy\'s own Canadian nutrition data. Foods you avoid warns about them from Wendy\'s allergen lists.', 'In Eating out, the restaurant you pick stays in view in the row of names, even on a small screen.'] },

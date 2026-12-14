@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '148';
+const APP_V = '149';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -205,7 +205,7 @@ const PKG_FAT_SALMON = 170;      // kcal per 100 g: under this the pack is wild 
 const PKG_MAX_RAW = 320;         // v125: raw meat or fish over this per 100 g is cured, dried or mostly fat, so no switch
 const pkgName = n => String(n || '').toLowerCase().replace(/œ/g, 'oe').normalize('NFD').replace(/[̀-ͯ]/g, '');
 function pkgPair(f) {
-  if (!f || NOT_SAVED.includes(f.source) || f.source === 'cooked' || f.cookOf || !(f.kcal100 > 0)) return null;
+  if (!f || NOT_SAVED.includes(f.source) || f.source === 'cooked' || f.cookOf || !(f.kcal100 > 0) || isCan(f)) return null;   // v149: drained beans are already cooked
   const low = String(f.name || '').toLowerCase(), nm = pkgName(low);
   if (PKG_NOT.test(nm) || /\bpâtés?\b|pâté/.test(low)) return null;    // pâté (meat spread) isn't pâtes (pasta)
   const hit = PKG_PAIRS.find(([re]) => re.test(nm)); if (!hit) return null;
@@ -254,7 +254,7 @@ const LIQ_NAME = /\b(milk|lait|juice|jus|beverage|boisson|drink|kefir|kombucha|l
 const LIQ_NOT = /\b(powder|poudre|chocolate|chocolat|bars?|barres?|cheese|fromage|ice cream|creme glacee|mix|cereal|cereales|cookies?|biscuits?|crackers?|bread|pain|beans?|grains?|ground|moulu|instant|pods?|capsules?|chips|candy|bonbons?)\b/;
 const LIQ_SERV = /\d\s*(ml|cl|l|fl\.?\s*oz)\b/i;
 function isLiquid(f) {
-  if (!f || f.kcal100 == null) return false;
+  if (!f || f.kcal100 == null || isCan(f)) return false;     // v149: canned beans are weighed drained, not poured
   if (f.liquid) return true;
   if (LIQ_SERV.test(f.servingLabel || '')) return true;
   const nm = pkgName(f.name); return LIQ_NAME.test(nm) && !LIQ_NOT.test(nm);
@@ -281,9 +281,33 @@ function airyFix(f) {
   touchMeta();
   setTimeout(() => { toast(`Fixed: serving about ${f.servingG} g`); setTimeout(() => offerRecount(f.id), 2700); }, 400);
 }
+/* v149: canned food you drain (Kan, 14 Dec 2026, Great Value dark red kidney beans, 540 mL can: 90 kcal and 6 g protein per ½ cup
+   (125 mL), a serving that includes the liquid). Nearly all the calories are in the beans, so the whole can's numbers are spread over
+   the drained beans: a 540 mL can drains to about 313 g (58%), so the beans are about 124 kcal per 100 g, not 72. Foods store canMl
+   (the can's size), canG (drained grams in one can) and canEst (canG is the 58% estimate, not weighed). Their per-100 g numbers are
+   per 100 g of drained beans; "g with liquid" is beans and liquid weighed together, straight from the can (about 1 g per mL). */
+const CAN_DRAIN = 0.58, CAN_ML = 540;
+const CAN_NAME = /\b(beans?|haricots?|feves?|chick ?peas?|pois chiches|garbanzos?|lentils?|lentilles|kidney|pinto|cannellini|romano|black[- ]eyed|corn|mais|peas|pois)\b/;
+const CAN_NOT = /\b(baked|refried|soup|soupe|chili|sauce|dip|hummus|houmous|popcorn|chips|flakes|flocons|starch|fecule|syrup|sirop|oil|huile|creamed|cream|creme|dry|dried|secs?|seches?|flour|farine|snacks?|roasted|grilles?)\b/;
+const canGuess = name => { const nm = pkgName(name); return CAN_NAME.test(nm) && !CAN_NOT.test(nm); };
+const isCan = f => !!f && f.canMl > 0 && f.canG > 0 && f.kcal100 != null;
+const canEstG = ml => Math.round(ml * CAN_DRAIN);
+/* weighed the drained beans from one can: the whole can's numbers stay, spread over the new weight */
+function canSetDrained(id, g) {
+  const i = S.foods.findIndex(x => x.id === id), t0 = S.foods[i]; if (!t0 || !isCan(t0) || !(g > 0)) return null;
+  const t = S.foods[i] = JSON.parse(JSON.stringify(t0)), k = t.canG / g;     // a new copy: entries logged before keep the food they had
+  ['kcal100', 'pro100', 'fib100', 'carb100', 'fat100'].forEach(x => { if (t[x] != null) t[x] = Math.min(t[x] * k, x === 'kcal100' ? MAX_KCAL100 : 100); });
+  if (t.servingG) t.servingG = Math.round(t.servingG / k * 10) / 10;
+  t.canG = g; delete t.canEst; touchMeta(); return t;
+}
 const LIQ_UNITS = ['ml', 'floz'];
 function unitsFor(f) {
-  const u = [];
+  const u = [], can = isCan(f);
+  if (can) {      // v149: drained first (you weigh the beans), then straight from the can, then the whole can
+    u.push({ key: 'g', label: 'g drained', long: 'grams of beans, drained', g: 1 });
+    u.push({ key: 'gl', label: 'g with liquid', long: 'grams of beans and liquid together, straight from the can', g: f.canG / f.canMl });
+    u.push({ key: 'can', label: 'can', long: `the whole can, ${f.canMl} mL (about ${Math.round(f.canG)} g drained)`, g: f.canG });
+  }
   if (f.kcalServ != null || f.servingG) u.push({ key: 'serving', label: 'serving', long: f.servingLabel ? `serving (${f.servingLabel})` : 'serving', g: f.servingG || null });
   const dish = f.piece && /^(plate|bowl)$/.test(f.pieceLabel || '');      // plates and bowls come in three sizes
   if (dish) u.push({ key: 'pieceS', label: `small ${f.pieceLabel}`, long: PLATE_HINT[f.pieceLabel].s, g: f.piece * 0.6 });
@@ -296,7 +320,7 @@ function unitsFor(f) {
     if (!f.cup && d >= 1) u.push({ key: 'cup', label: 'cup', long: 'cup, 250 ml', g: 250 * d });   // (not for oil)
   }
   if (f.kcal100 != null) {
-    u.push({ key: 'g', label: 'grams', g: 1 });
+    if (!can) u.push({ key: 'g', label: 'grams', g: 1 });
     // hand portions: no scale needed (fist ≈ 1 cup, so it uses the food's cup weight when known)
     u.push({ key: 'palm', label: 'palm', long: 'palm-sized, about 100 g', g: 100 });
     u.push({ key: 'fist', label: 'fist', long: 'fist-sized, about 1 cup', g: f.cup || 150 });
@@ -456,6 +480,7 @@ const nsBadge = (f, long) => nsOk(f?.nutri) ? `<span class="ns ns-${f.nutri}" ti
 function unitWord(f, unitKey, qty) {
   const u = unitsFor(f).find(x => x.key === unitKey);
   if (!u) return '';
+  if (isCan(f) && (u.key === 'g' || u.key === 'gl')) return u.label;     // v149: "150 g drained", "150 g with liquid"
   const short = { g: 'g', ml: 'ml', floz: 'fl oz', tbsp: 'tbsp', tsp: 'tsp', oz: 'oz', cup: qty === 1 ? 'cup' : 'cups', serving: qty === 1 ? 'serving' : 'servings' }[u.key];
   if (short) return short;
   if (qty === 1 || /s$/.test(u.label)) return u.label;
@@ -467,15 +492,15 @@ function servLabel(f) {
 }
 function perLine(f) {
   if (f.kcal100 != null) {
-    let s = `${Math.round(f.kcal100)} kcal · ${r1(f.pro100 || 0)}g protein per 100 g`;
+    let s = `${Math.round(f.kcal100)} kcal · ${r1(f.pro100 || 0)}g protein per 100 g${isCan(f) ? ' drained' : ''}`;
     if (f.servingG) s += ` · serving ${servLabel(f)}`;
     return s;
   }
   if (f.kcalServ != null) return `${Math.round(f.kcalServ)} kcal · ${r1(f.proServ || 0)}g protein per serving`;
   return '';
 }
-const bigUnit = u => u === 'g' || u === 'ml';      // v96: amounts in the tens and hundreds
-function stepFor(unit) { return unit === 'g' ? 10 : unit === 'ml' ? 25 : unit === 'piece' ? 1 : 0.5; }
+const bigUnit = u => u === 'g' || u === 'ml' || u === 'gl';      // v96: amounts in the tens and hundreds
+function stepFor(unit) { return unit === 'g' || unit === 'gl' ? 10 : unit === 'ml' ? 25 : unit === 'piece' ? 1 : 0.5; }
 const HAND = ['palm', 'fist', 'cupped'];
 
 /* ---------- rendering ---------- */
@@ -1224,9 +1249,11 @@ function openAmount(f, preset, opts = {}) {
   }
   const units = unitsFor(f);
   if (!units.length) { toast('This food has no calorie data. Try the label photo instead.'); return; }
+  const canLast = isCan(f) && S.recent.find(r => r.food?.id === f.id && units.some(u => u.key === r.unit))?.unit;   // v149: drained or with liquid, as you logged it last
   let unit = preset?.unit && units.some(u => u.key === preset.unit) ? preset.unit
+    : isCan(f) ? canLast || 'g'
     : (units.find(u => u.key === 'piece') || units.find(u => u.key === 'serving') || units[0]).key;
-  const startQty = preset?.qty ?? (unit === 'g' ? 100 : unit === 'ml' ? 250 : 1);
+  const startQty = preset?.qty ?? (bigUnit(unit) ? (unit === 'ml' ? 250 : 100) : 1);
   const dayName = $('dayLabel').textContent;
   const editing = opts.editId, picking = pick;
   const editEntry = editing ? entriesFor(day).find(x => x.id === editing) : null;
@@ -1269,6 +1296,7 @@ function openAmount(f, preset, opts = {}) {
       <p class="hint">Regular is about ${Math.round(f.piece)} g. Small is about 60% of that, large about 1½ times.</p></details>` : ''}
     <p class="hint" id="aNote" hidden>Spoon sizes are approximate: about 15 g per tablespoon and 5 g per teaspoon. A heaping spoon is closer to 25 g.</p>
     ${moreNote(f)}
+    ${canHtml(f, editing)}
     <button class="btn" id="aAdd">${esc(cta)}</button>
     ${picking?.alt ? `<button class="btn ghost" id="aAlt">${esc(picking.alt.label)}</button>` : ''}
     ${f.source === 'meal' && (!picking || picking.adj) && adjBase(f, startQty, unit) ? '<button class="btn ghost" id="aAdj">Change ingredients for this time</button>' : ''}
@@ -1366,6 +1394,13 @@ function openAmount(f, preset, opts = {}) {
     const b = e.target.closest('[data-s]'); if (!b) return;
     slot = b.dataset.s; haptic();
     [...$('aSlot').children].forEach(c => c.setAttribute('aria-pressed', c.dataset.s === slot));
+  };
+  if ($('aCanSave')) $('aCanSave').onclick = () => {      // v149: the drained weight of one can, weighed
+    const g = parseFloat($('aCanG').value), sv = S.foods.find(x => x.id === f.id);
+    if (!sv || !(g >= sv.canMl * 0.2 && g <= sv.canMl * 1.1)) { toast('Enter the drained grams from one can.'); return; }
+    const q = parseFloat($('aQty').value) || 1, t = canSetDrained(f.id, Math.round(g)); if (!t) return;
+    haptic(); openAmount(t, { qty: q, unit, oil }, { ...opts, slot, asIs: true });
+    toast(`Saved: 1 can = ${Math.round(g)} g drained`); setTimeout(() => offerRecount(t.id), 2700);
   };
   if ($('aDel')) $('aDel').onclick = () => { closeSheet(); removeEntry(editing); };
   if ($('aMove')) $('aMove').onclick = () => openMoveDay(editing);
@@ -1804,7 +1839,8 @@ async function runOcr(file, barcode) {
 }
 function labelForm(out, p, text, barcode, name, keepId, then) {
   const src0 = keepId && (S.foods.find(x => x.id === keepId) || PKG_SEEN.get(keepId) || (then?.src?.id === keepId ? then.src : null));
-  if (src0?.servingMl && p.servingUnit == null) { p = { ...p, servingG: src0.servingMl, servingUnit: 'ml', servingW: src0.servingG || null, densEst: !!src0.densEst, dens: src0.dens }; }   // v104: fixing a food whose serving is in mL
+  if (isCan(src0) && p.servingUnit == null) p = { ...p, servingG: src0.servingMl || src0.servingG, servingUnit: 'ml', can: { ml: src0.canMl, g: src0.canG } };   // v149: fixing a canned food
+  else if (src0?.servingMl && p.servingUnit == null) { p = { ...p, servingG: src0.servingMl, servingUnit: 'ml', servingW: src0.servingG || null, densEst: !!src0.densEst, dens: src0.dens }; }   // v104: fixing a food whose serving is in mL
   out.insertAdjacentHTML('beforeend', `
     ${text ? '<p class="hint">Check these against the label and fix anything that looks off.</p>' : ''}
     <label>Food name<input id="lName" value="${esc(name || '')}" placeholder="e.g. Greek yogurt 0%"></label>
@@ -1825,6 +1861,11 @@ function labelForm(out, p, text, barcode, name, keepId, then) {
       <div class="chips wrap" id="lDens" role="group" aria-label="Estimate the weight"><button type="button" class="chip" data-d="1" aria-pressed="false">Drink or sauce</button><button type="button" class="chip" data-d="0.56" aria-pressed="false">Ice cream</button><button type="button" class="chip" data-d="0.3" aria-pressed="false">Whipped</button></div>
       <p class="field-note" id="lMlNote">mL is space, not weight. Ice cream is about half air, so 188 mL weighs about 105 g. Weigh one serving if you can, or pick an estimate.</p>
     </div>
+    <div class="nt-row lcan-sw"><span class="nt-t"><b>Canned, and you drain it</b><small>Beans, chickpeas, corn. The label's serving includes the liquid.</small></span><button class="nt-sw" id="lCanSw" type="button" role="switch" aria-checked="false" aria-label="Canned, and you drain it"></button></div>
+    <div class="lml" id="lCan" hidden>
+      <div class="grid2"><label>Can size (mL)<input id="lCanMl" type="number" inputmode="decimal" min="0" value="${p.can?.ml ?? CAN_ML}"></label><label>Drained, one can (g)<input id="lCanG" type="number" inputmode="decimal" min="0" value="${p.can?.g != null ? r1(p.can.g) : canEstG(p.can?.ml ?? CAN_ML)}"></label></div>
+      <p class="field-note" id="lCanNote">About 58% of a can is beans once drained, so 540 mL is about 313 g. Drain one can and weigh the beans to make it exact. You can do this later too.</p>
+    </div>
     <button class="btn" id="lSave">Next: how much did you have?</button>
     ${text ? `<details><summary>What the reader saw</summary><div class="ocr">${esc(text)}</div></details>` : ''}`);
   /* v104: g or mL. A serving in mL needs its weight for the per-100 g numbers: weighed, or estimated from the kind of food */
@@ -1832,28 +1873,44 @@ function labelForm(out, p, text, barcode, name, keepId, then) {
   const markD = () => [...$('lDens').children].forEach(b => b.setAttribute('aria-pressed', +b.dataset.d === dPick));
   const fillW = () => { const ml = parseFloat($('lG').value); if (dPick && ml > 0) $('lW').value = Math.round(ml * dPick); };
   const guessD = () => { const nm = { name: $('lName').value, brand: src0?.brand }, d = airyDens(nm) || (LIQ_NAME.test(pkgName(nm.name)) ? 1 : null); if (d) { dPick = d; markD(); fillW(); } };
-  const setU = u => { su = u; [...$('lU').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.u === u)); $('lMl').hidden = u !== 'ml'; $('lGNote').hidden = u === 'ml'; };
-  $('lU').onclick = e => { const b = e.target.closest('[data-u]'); if (!b || b.dataset.u === su) return; haptic(); setU(b.dataset.u); if (su === 'ml' && !$('lW').value) guessD(); };
+  let canOn = false, canTouched = false, canGHand = p.can?.g != null && Math.abs(p.can.g - canEstG(p.can.ml)) >= 1;     // v149
+  const setU = u => { su = u; [...$('lU').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.u === u)); $('lMl').hidden = u !== 'ml' || canOn; $('lGNote').hidden = u === 'ml'; };
+  const setCan = on => { canOn = on; $('lCanSw').setAttribute('aria-checked', on); $('lCan').hidden = !on; $('lMl').hidden = su !== 'ml' || on; };
+  const guessCan = () => { if (!canTouched && su === 'ml' && canGuess($('lName').value) !== canOn) setCan(canGuess($('lName').value)); };
+  $('lCanSw').onclick = () => { haptic(); canTouched = true; setCan(!canOn); };
+  $('lCanMl').oninput = () => { const ml = parseFloat($('lCanMl').value); if (!canGHand && ml > 0) $('lCanG').value = canEstG(ml); };
+  $('lCanG').oninput = () => { canGHand = true; };
+  $('lU').onclick = e => { const b = e.target.closest('[data-u]'); if (!b || b.dataset.u === su) return; haptic(); setU(b.dataset.u); if (su === 'ml' && !$('lW').value) guessD(); guessCan(); };
   $('lDens').onclick = e => { const b = e.target.closest('[data-d]'); if (!b) return; haptic(); dPick = +b.dataset.d; markD(); fillW(); };
   $('lW').oninput = () => { dPick = null; markD(); };
   $('lG').addEventListener('input', fillW);
-  $('lName').addEventListener('input', () => { if (su === 'ml' && dPick == null && !$('lW').value) guessD(); });
-  if (p.servingUnit === 'ml') {
-    setU('ml');
+  $('lName').addEventListener('input', () => { if (su === 'ml' && dPick == null && !$('lW').value) guessD(); guessCan(); });
+  if (p.can) { canTouched = true; setU('ml'); setCan(true); }
+  else if (p.servingUnit === 'ml') {
+    setU('ml'); guessCan();
     if (p.servingW) { $('lW').value = r1(p.servingW); if (p.densEst) { const ml = parseFloat($('lG').value); dPick = [...$('lDens').children].map(b => +b.dataset.d).find(d => Math.abs(ml * d - p.servingW) < 1) ?? null; markD(); } } else guessD();
   }
   $('lSave').onclick = () => {
     const nm = $('lName').value.trim(), k = parseFloat($('lK').value), pr = parseFloat($('lP').value) || 0, fb = parseFloat($('lF').value);
     const ml = su === 'ml' ? parseFloat($('lG').value) : NaN, w = parseFloat($('lW').value);
-    const g = su === 'ml' ? (ml > 0 && w > 0 ? w : NaN) : parseFloat($('lG').value);     // v104: grams of one serving
+    let g = su === 'ml' ? (ml > 0 && w > 0 ? w : NaN) : parseFloat($('lG').value);     // v104: grams of one serving
     if (!nm) { toast('Give the food a name.'); return; }
     if (!(k >= 0)) { toast('Enter the calories per serving.'); return; }
+    const sv = parseFloat($('lG').value), cm = parseFloat($('lCanMl').value), cg = parseFloat($('lCanG').value);     // v149
+    if (canOn) {
+      if (!(sv > 0)) { toast('Enter the serving size, like 125 mL.'); return; }
+      if (!(cm > 0 && cm <= 5000)) { toast('Enter the can size in mL.'); return; }
+      if (!(cg >= cm * 0.2 && cg <= cm * 1.1)) { toast('Enter the drained grams from one can.'); return; }
+    }
     const f = { id: keepId || (barcode ? 'p' + barcode : 'c' + uid()), name: nm, source: 'label', kcalServ: k, proServ: pr };
     if (barcode) f.barcode = barcode;
     if (fb >= 0 && fb < 100) f.fibServ = fb;
     const cb = parseFloat($('lC').value), ft = parseFloat($('lFat').value);     // v84: carbs and fat count only as a pair
     if (cb >= 0 && cb < 1000 && ft >= 0 && ft < 1000) { f.carbServ = cb; f.fatServ = ft; }
-    if (ml > 0) { f.servingMl = ml; f.servingLabel = `${ml} mL`;     // v104: without a weight it logs by serving only
+    if (canOn) {     // v149: the serving (with liquid) in drained grams: 125 mL of a 540 mL can that drains to 313 g is 72.5 g of beans
+      g = Math.round(sv * cg / cm * 10) / 10; f.servingMl = sv; f.servingLabel = `${sv} ${su === 'ml' ? 'mL' : 'g'} with liquid`; f.canMl = cm; f.canG = r1(cg);
+      if (Math.abs(cg - canEstG(cm)) < 1) f.canEst = true;
+    } else if (ml > 0) { f.servingMl = ml; f.servingLabel = `${ml} mL`;     // v104: without a weight it logs by serving only
       if (g > 0) { const d = Math.round(g / ml * 1000) / 1000; if (d !== 1) { f.dens = d; f.servingLabel = `${ml} mL (${r1(g)} g)`; } if (dPick && Math.abs(g - ml * dPick) < 1 && dPick !== 1) f.densEst = true; } }
     if (g > 0) { f.servingG = g; if (!f.servingLabel) f.servingLabel = g + ' g'; f.kcal100 = k / g * 100; f.pro100 = pr / g * 100; if (f.fibServ != null) f.fib100 = fb / g * 100;
       if (f.carbServ != null) { f.carb100 = cb / g * 100; f.fat100 = ft / g * 100; } }
@@ -1863,7 +1920,7 @@ function labelForm(out, p, text, barcode, name, keepId, then) {
     if (was?.brand) f.brand = was.brand;     // v65: and the brand
     rememberFood(f); touchMeta(); renderSettings();
     const to = then?.cooked ? (pkgPair(f) ? cookedOf(f) : f) : f;     // v65: fixed from the Cooked view -> back to Cooked
-    const back = then && unitsFor(to).some(u => u.key === then.preset.unit) ? then.preset : to.cookOf ? { qty: 100, unit: 'g' } : { qty: 1, unit: 'serving' };
+    const back = then && unitsFor(to).some(u => u.key === then.preset.unit) ? then.preset : to.cookOf || isCan(to) ? { qty: 100, unit: 'g' } : { qty: 1, unit: 'serving' };   // v149: a can opens on 100 g drained
     openAmount(to, back, { ...(then?.opts || {}), asIs: true });
     if (old) offerRecount(f.id, then?.opts?.editId);
   };
@@ -2609,7 +2666,7 @@ function openMealEditor(d) {
    An added meal is an ordinary saved meal (same as one built by hand), so it logs, plans, syncs and shows its ⓘ like any other. */
 const SHM_KEYS_S = { name: 80, brand: 40, servingLabel: 40, pieceLabel: 20 };
 const SHM_KEYS_N = { kcal100: 900, pro100: 100, fib100: 100, carb100: 100, fat100: 100, kcalServ: 5000, proServ: 500, fibServ: 200, carbServ: 1000, fatServ: 500,
-  servingG: 5000, servingMl: 5000, dens: 3, piece: 5000, cup: 1000, dchk: 9e12 };
+  servingG: 5000, servingMl: 5000, dens: 3, piece: 5000, cup: 1000, dchk: 9e12, canMl: 5000, canG: 5000 };
 const SHM_MAX = 40, SHM_PENDING = 'cutlog.sharedIn';
 const SHM = { m: null, back: null, file: null, tok: 0, short: null, stok: 0 };
 /* one ingredient for the link: built-ins, chain items and home ideas by id (everyone has them), anything else by its numbers */
@@ -2619,7 +2676,7 @@ function shmRef(f) {
   if (f.source === 'chain' && CHAIN_FOODS.some(x => x.id === f.id)) return { c: f.id };
   if (f.source === 'idea' && ideaFoods().some(x => x.id === f.id)) return { h: f.id };
   const src = f.source === 'meal' ? (mealOf(f) ? mealFood(mealOf(f)) : f) : freshFood(f), o = {};
-  [...Object.keys(SHM_KEYS_S), ...Object.keys(SHM_KEYS_N), 'barcode', 'state', 'liquid', 'cook', 'densEst', 'nutri', 'alg', 'dok'].forEach(k => { const v = src[k]; if (v != null && v !== '') o[k] = v; });
+  [...Object.keys(SHM_KEYS_S), ...Object.keys(SHM_KEYS_N), 'barcode', 'state', 'liquid', 'cook', 'densEst', 'canEst', 'nutri', 'alg', 'dok'].forEach(k => { const v = src[k]; if (v != null && v !== '') o[k] = v; });
   if (src.cookOf) { o.state = 'cooked'; delete o.barcode; }
   if (f.source === 'meal' || f.source === 'entry') delete o.barcode;
   return o.name && (o.kcal100 != null || o.kcalServ != null) ? { f: o } : null;
@@ -2685,7 +2742,8 @@ function shmFood(x) {
   if (!f.name || (f.kcal100 == null && f.kcalServ == null)) return null;
   if (typeof x.barcode === 'string' && /^\d{6,14}$/.test(x.barcode)) f.barcode = x.barcode;
   if (['raw', 'dry', 'cooked'].includes(x.state)) f.state = x.state;
-  ['liquid', 'cook', 'densEst'].forEach(k => { if (x[k] === true) f[k] = true; });
+  ['liquid', 'cook', 'densEst', 'canEst'].forEach(k => { if (x[k] === true) f[k] = true; });
+  if (!(f.canMl > 0 && f.canG > 0 && f.canG <= f.canMl * 1.1)) { delete f.canMl; delete f.canG; delete f.canEst; }   // v149: a can needs both, and sensible
   if (typeof x.nutri === 'string' && /^[a-e]?$/.test(x.nutri)) f.nutri = x.nutri;
   ['alg', 'dok'].forEach(k => { if (Array.isArray(x[k])) { const a = x[k].filter(t => typeof t === 'string' && /^[a-z]{2,20}\??$/.test(t)).slice(0, 20); if (a.length) f[k] = a; } });
   f.id = f.barcode ? 'p' + f.barcode : 'sh' + uid();
@@ -4578,7 +4636,8 @@ const GUIDE = [
       'Search shows <b>protein per 100 kcal</b> for each food: how much protein you get for the calories. Green means a lean, high-protein pick.',
       'Packaged foods may show a <b>Nutri-Score</b> letter, from A (most nutritious) to E (least).',
       'If a food\'s numbers look wrong, tap <b>Numbers look wrong? Fix them</b>. Food you already logged keeps the old numbers until you tap <b>Recount</b>, so past days never change by surprise.',
-      'A label serving in <b>mL</b>? Pick mL and add what one serving weighs, or tap an estimate. Ice cream is about half air: 188 mL is only about 105 g.')}`, 'i-barcode', 'Scan, snap or search'],
+      'A label serving in <b>mL</b>? Pick mL and add what one serving weighs, or tap an estimate. Ice cream is about half air: 188 mL is only about 105 g.',
+      'Canned beans, chickpeas or corn that you drain? On the label form, turn on <b>Canned, and you drain it</b>. Then log <b>g drained</b>, <b>g with liquid</b> or the whole <b>can</b>. Weigh one drained can to make it exact.')}`, 'i-barcode', 'Scan, snap or search'],
   ['How much?', `<p class="g-lead">After you pick a food, Cut Log asks how much.</p>
     ${gStep('Pick a unit: pieces, servings, grams, cups or spoons. Drinks also take <b>ml</b> and <b>fl oz</b>.',
       'No scale? Use your hand: a <b>palm</b> of meat is about 100 g, a <b>fist</b> of rice or pasta about a cup.',
@@ -5629,6 +5688,14 @@ function renderMoreIdeas() {
     + (MI.tab === 'home' ? `<div class="list" id="miHome">${list}</div><p class="hint">Made from Cut Log’s built-in foods. Tap one to log it, or save it as one of your meals and change it to suit you.</p>` : list);
   const on = box.querySelector('#miChains [aria-pressed=true]'), chRow = on && on.parentElement;   // v144: keep the picked restaurant in view
   if (on && chRow.scrollWidth > chRow.clientWidth) chRow.scrollLeft = Math.max(0, on.offsetLeft - chRow.offsetLeft - (chRow.clientWidth - on.offsetWidth) / 2);
+}
+/* v149: How much? for a canned food: what one can is, and a place to put the weighed drained weight */
+function canHtml(f, editing) {
+  if (!isCan(f)) return '';
+  const saved = !editing && S.foods.some(x => x.id === f.id);
+  return `<div class="lml" id="aCan"><p class="hint" id="aCanT">1 can is ${f.canMl} mL, ${f.canEst ? `about ${Math.round(f.canG)} g drained (an estimate)` : `${Math.round(f.canG)} g drained (you weighed it)`}.</p>`
+    + (saved ? `<details class="hand" id="aCanD"><summary>${f.canEst ? 'Weighed a drained can? Make it exact' : 'Weighed another can?'}</summary><div class="lml" style="margin-top:10px"><div class="wrow"><input id="aCanG" type="number" inputmode="decimal" min="0" placeholder="Grams drained" aria-label="Drained weight of one can in grams"><button class="btn" id="aCanSave" type="button">Save</button></div><p class="hint">Drain one can, weigh just the beans and enter the grams. This food's numbers are worked out again from it.</p></div></details>` : '')
+    + '</div>';
 }
 /* How much? for a home idea or a chain item: what's in it, or where the numbers come from */
 function moreNote(f) {
@@ -7095,6 +7162,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 149, d: '2026-12-14', items: ['Canned beans, chickpeas and corn: when you add one from its label, turn on Canned, and you drain it and give the can size. The label\'s serving includes the liquid, so Cut Log spreads the whole can\'s calories over the drained beans (a 540 mL can drains to about 313 g). Then log by g drained, g with liquid (straight from the can) or the whole can. Weighed a drained can? Enter it on How much? to make it exact.'] },
   { v: 148, d: '2026-12-13', items: ['Share a food: one of your own foods (a pack you scanned, a label you typed in) can be sent on its own, as a picture, as text or as a Cut Log link. Tap Share this food on its page in Saved foods, or the share button next to it in a meal\'s ⓘ list. Whoever gets it can add it to their Saved foods; if they already have one with that name and different numbers, it\'s added as a second copy, so theirs stays as it is. Got a link that opened in your browser? Paste it in Saved foods → Add a shared food.'] },
   { v: 147, d: '2026-12-13', items: ['Plan my day: after your latest meal time, See today\'s plan shows the ⓘ on built meals too, so you can still check what was in them. Back takes you to the same spot.'] },
   { v: 146, d: '2026-12-13', items: ['Plan my day shows your planned calories and protein as rings, like Today, with whether they land in your range. Under them are the plan\'s carbs and fat (against your ranges, if you set them in You → Carbs and fat), and each meal shows its carbs next to its calories and protein.'] },

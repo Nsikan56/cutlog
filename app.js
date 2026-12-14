@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '147';
+const APP_V = '148';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -734,7 +734,7 @@ function renderSettings() {
   $('foodCount').textContent = S.foods.length ? `${S.foods.length}` : '';
   renderHeader();
   const nf = S.foods.length;
-  $('foodsBtn').hidden = !nf; $('foodsEmpty').hidden = !!nf;
+  $('foodsBtn').hidden = !nf; $('foodsEmpty').hidden = !!nf; $('foodsShared').hidden = !!nf;   // v148: with foods, it's in the Saved foods panel
   $('foodsSum').textContent = !nf ? '' : nf <= 2 ? S.foods.map(f => f.name).join(' and ')
     : `${S.foods.slice(0, 2).map(f => f.name).join(', ')} and ${nf - 2} more`;
 }
@@ -2082,10 +2082,13 @@ function openMealInfo(id, opts = {}) {
   const one = e.food?.one ? (e.food.adj ? `Changed just for this ${opts.planned ? 'plan' : 'day'} from “${e.food.adj}”. That meal stays as it is.` : e.food.grp ? `Grouped from ${e.food.grp} foods you logged.` : '') : '';
   const logged = !opts.planned && e.id !== 'plan' && !!entriesFor(opts.d || day).find(x => x === e);
   const shareable = (m => m?.items?.some(it => it.food) ? m : null)(mealOf(e.food));   // v133
+  /* v148: each of your own foods in the list can be shared on its own (matched to the meal's ingredients by name) */
+  const ingF = ((ingMeal(e.food) || {}).items || []).filter(it => it.food).map(it => it.food);
+  const shf = r.items.map(x => { const f = ingF.find(y => y.name === x.n); return f && shfOk(f) ? shfBase(f) : null; });
   openSheet('Ingredients', `
     <div class="food-head" id="miHead"><strong>${esc(e.name)}</strong><span>${esc([amt, time].filter(Boolean).join(' · '))}</span></div>
     ${note ? `<p class="hint" id="miNote">${esc(note)}</p>` : ''}${one ? `<p class="hint" id="miOne">${esc(one)}</p>` : ''}
-    <div class="mi-list" id="miList">${r.items.map(x => `<div class="mi-r"><span class="n">${esc(x.n)}<small>${esc(x.amt)}${x.c != null ? ` · ${fmtG(x.c)}g carbs · ${fmtG(x.f)}g fat` : ''}</small></span><span class="c">${Math.round(x.k)}<small>kcal</small></span><span class="pill">${fmtG(x.p)}g</span></div>`).join('')}</div>
+    <div class="mi-list" id="miList">${r.items.map((x, i) => `<div class="mi-r"><span class="n">${esc(x.n)}${shf[i] ? `<button class="mi-b mi-sh" type="button" data-shf="${i}" aria-label="Share ${esc(x.n)}">${icon('i-share')}</button>` : ''}<small>${esc(x.amt)}${x.c != null ? ` · ${fmtG(x.c)}g carbs · ${fmtG(x.f)}g fat` : ''}</small></span><span class="c">${Math.round(x.k)}<small>kcal</small></span><span class="pill">${fmtG(x.p)}g</span></div>`).join('')}</div>
     <div class="mi-tot" id="miTot"><span class="n">Total<small>${allMac ? `${fmtG(sum('c'))}g carbs · ${fmtG(sum('f'))}g fat` : 'Carbs and fat aren\'t known for every ingredient'}</small></span><span class="c">${Math.round(e.kcal)}<small>kcal</small></span><span class="pill">${fmtG(e.pro)}g</span></div>
     ${opts.pi != null ? `<div class="pl-btns mi-acts" id="miActs"><button type="button" class="pl-btn" id="miAdj">${icon('i-adjust')}Change ingredients</button></div>` : ''}
     ${logged ? `<div class="pl-btns mi-acts" id="miActs"><button type="button" class="pl-btn" id="miAdj">${icon('i-adjust')}Change ingredients</button><button type="button" class="pl-btn" id="miCopy">${icon('i-plus')}Copy to another day</button><button type="button" class="pl-btn" id="miPlan">${icon('i-plan')}Add to a plan</button>${e.parts?.length ? `<button type="button" class="pl-btn" id="miUngroup">${icon('i-grip')}Ungroup</button>` : ''}</div>` : ''}
@@ -2094,6 +2097,7 @@ function openMealInfo(id, opts = {}) {
   if ($('miBack')) $('miBack').onclick = () => { haptic(); opts.back(); };
   if (opts.back) sheetBackTo({ label: 'Back to Plan my day', fn: opts.back });   // v141: the same Back beside the title
   if ($('miShare')) $('miShare').onclick = () => { haptic(); openShareMeal(shareable, { label: 'Back to ingredients', fn: () => openMealInfo(id, opts) }); };   // v133: the whole recipe
+  $('miList').onclick = ev => { const b = ev.target.closest('[data-shf]'); if (!b) return; haptic(); openShareFood(shf[+b.dataset.shf], { label: 'Back to ingredients', fn: () => openMealInfo(id, opts) }); };   // v148: just one food
   /* v127b (Kan, 23 Nov: "What I want is being able to adjust the ingredients" in Plan my day): Change ingredients right here, for this
      planned meal (only the plan changes) or this logged entry (only that entry changes); the saved meal stays the same */
   if (opts.pi != null && $('miAdj')) $('miAdj').onclick = () => {
@@ -2646,10 +2650,10 @@ async function shmId(code) {   // the same recipe always gets the same id (shari
   let id = ''; for (let i = 0; i < 12; i++) id += A[h[i] % 62]; return id;
 }
 const shmTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
-async function shmShort(m) {
+async function shmShort(m, code0) {   // v148: code0 = a food's code (the same cloud doc, the same rule)
   const col = shmCloud(); if (!col) return null;
   try {
-    const code = shmCode(m), id = await shmId(code), ref = col.doc(id);
+    const code = code0 || shmCode(m), id = await shmId(code), ref = col.doc(id);
     const snap = await shmTimeout(ref.get(), 8000);
     if (!snap.exists) await shmTimeout(ref.set({ by: Sync.user.uid, at: Date.now(), code }), 8000);
     return shmShortLink(id);
@@ -2663,7 +2667,9 @@ async function shmFetch(id) {
   try {
     const snap = await shmTimeout(col.doc(id).get(), 10000);
     if (!snap.exists) return { err: 'gone' };
-    const m = shmParse('meal-' + String(snap.data()?.code || ''));
+    const code = String(snap.data()?.code || ''), food = shfParse('food-' + code);   // v148: a shared food or a meal
+    if (food) return { food };
+    const m = shmParse('meal-' + code);
     return m ? { m } : { err: 'gone' };
   } catch (e) { return { err: e?.code === 'permission-denied' ? 'denied' : 'net' }; }
 }
@@ -2784,14 +2790,14 @@ function shmPaint(cv, m, pal) {
   cv.setAttribute('aria-label', said.join('. '));
 }
 async function shmPrepare(tok) {
-  const cv = document.createElement('canvas'); shmPaint(cv, SHM.m, RC_PAL[shmPalKey()]);
+  const cv = document.createElement('canvas'); (SHM.kind === 'food' ? shfPaint : shmPaint)(cv, SHM.m, RC_PAL[shmPalKey()]);   // v148: a food's card
   const blob = await new Promise(r => cv.toBlob(r, 'image/png')); if (tok !== SHM.tok || !blob) return;
   const slug = SHM.m.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'meal';
   SHM.file = new File([blob], `cut-log-${slug}.png`, { type: 'image/png' });
 }
 function shmDraw() {
   const tok = ++SHM.tok; SHM.file = null;
-  const paint = () => { if (tok === SHM.tok && $('smCanvas')) shmPaint($('smCanvas'), SHM.m, RC_PAL[shmPalKey()]); };
+  const paint = () => { if (tok === SHM.tok && $('smCanvas')) (SHM.kind === 'food' ? shfPaint : shmPaint)($('smCanvas'), SHM.m, RC_PAL[shmPalKey()]); };
   paint(); rcFonts().then(() => { paint(); shmPrepare(tok); });
 }
 async function shmCopy(text, ok) {
@@ -2799,7 +2805,7 @@ async function shmCopy(text, ok) {
 }
 /* the panel: Share this meal */
 function openShareMeal(d, back) {
-  SHM.m = shmFrom(d); SHM.back = back || null;
+  SHM.m = shmFrom(d); SHM.back = back || null; SHM.kind = 'meal';
   const pk = shmPalKey();
   openSheet('Share this meal', `
     <div class="sm-card" id="smCard"><canvas id="smCanvas" role="img"></canvas></div>
@@ -2855,11 +2861,12 @@ const shmStandalone = () => !!(navigator.standalone || matchMedia?.('(display-mo
 function shmPending(code) { try { if (code) localStorage.setItem(SHM_PENDING, code); else localStorage.removeItem(SHM_PENDING); } catch (e) {} }
 function shmPendingCode() { try { return localStorage.getItem(SHM_PENDING) || ''; } catch (e) { return ''; } }
 function shmInbound(code) {
+  if (SHF_RE.test(code)) return shfInbound(code);   // v148: a shared food
   const sid = shmShortId(code);
   if (sid) {   // v136: a short link needs this Cut Log to be set up and signed in to fetch the recipe
     if (!S.onboarded) { shmPending(code); openShareWelcome(null, code); return true; }
     shmPending(null); toast('Opening the shared meal…');
-    shmFetch(sid).then(r => { hideToast(); if (r.m) openSharedMeal(r.m); else { if (r.err === 'net') shmPending(code); toast(SHM_ERR[r.err]); } });
+    shmFetch(sid).then(r => { hideToast(); if (r.food) openSharedFood(r.food); else if (r.m) openSharedMeal(r.m); else { if (r.err === 'net') shmPending(code); toast(SHM_ERR[r.err]); } });
     return true;
   }
   const m = shmParse(code);
@@ -2869,12 +2876,13 @@ function shmInbound(code) {
 }
 /* someone who isn't set up here (or a link that opened in Safari instead of the home-screen app): the meal's name only */
 function openShareWelcome(m, code) {
-  const sid = shmShortId(code), link = sid ? shmShortLink(sid) : location.origin + location.pathname + '#meal-' + (String(code).match(SHM_RE) || [, ''])[1];
-  openSheet('A shared meal', `
-    <div class="food-head" id="swHead"><strong>${m ? esc(m.name) : 'A meal from Cut Log'}</strong><span>${m ? 'A meal shared with you from Cut Log' : 'Shared with you from someone\'s Cut Log'}</span></div>
-    ${shmStandalone() ? '' : `<p class="hint" id="swApp">Already use Cut Log from your home screen? Links open in your browser instead, so copy this one, open Cut Log, and go to <b>My meals → Add a shared meal</b>.</p>
+  const fd = !shmShortId(code) && SHF_RE.test(code);   // v148: a shared food (long link)
+  const sid = shmShortId(code), link = sid ? shmShortLink(sid) : fd ? location.origin + location.pathname + '#food-' + String(code).match(SHF_RE)[1] : location.origin + location.pathname + '#meal-' + (String(code).match(SHM_RE) || [, ''])[1];
+  openSheet(fd ? 'A shared food' : 'A shared meal', `
+    <div class="food-head" id="swHead"><strong>${m ? esc(m.name) : 'A meal from Cut Log'}</strong><span>${m ? `A ${fd ? 'food' : 'meal'} shared with you from Cut Log` : 'Shared with you from someone\'s Cut Log'}</span></div>
+    ${shmStandalone() ? '' : `<p class="hint" id="swApp">Already use Cut Log from your home screen? Links open in your browser instead, so copy this one, open Cut Log, and go to <b>${fd ? 'You → Saved foods → Add a shared food' : 'My meals → Add a shared meal'}</b>.</p>
     <button class="btn" id="swCopy">Copy the link</button>`}
-    <p class="hint" id="swNew">New to Cut Log? Set it up here (it's free). The meal will be ready to add when you're done.</p>
+    <p class="hint" id="swNew">New to Cut Log? Set it up here (it's free). The ${fd ? 'food' : 'meal'} will be ready to add when you're done.</p>
     <button class="btn${shmStandalone() ? '' : ' ghost'}" id="swSetup">Set up Cut Log</button>`);
   if ($('swCopy')) $('swCopy').onclick = () => { haptic(); shmCopy(link, 'Link copied'); };
   $('swSetup').onclick = () => { haptic(); closeSheet(); };
@@ -2901,25 +2909,183 @@ function openSharedMeal(m) {
   };
 }
 /* My meals → Add a shared meal: paste a link (for a link that opened in the browser instead of the home-screen app) */
-function openAddShared() {
-  openSheet('Add a shared meal', `
-    <p class="hint" id="asWhat">Got a Cut Log meal link? Paste it here to see the meal and add it to My meals.</p>
-    <label>Meal link<input id="asIn" type="url" inputmode="url" autocomplete="off" placeholder="Paste the link"></label>
+function openAddShared(food) {   // v148: food = from Saved foods (either kind of link works in both)
+  openSheet(food ? 'Add a shared food' : 'Add a shared meal', `
+    <p class="hint" id="asWhat">${food ? 'Got a Cut Log food link? Paste it here to see the food and add it to your Saved foods.' : 'Got a Cut Log meal link? Paste it here to see the meal and add it to My meals.'}</p>
+    <label>${food ? 'Food link' : 'Meal link'}<input id="asIn" type="url" inputmode="url" autocomplete="off" placeholder="Paste the link"></label>
     ${navigator.clipboard?.readText ? '<button class="btn ghost" id="asPaste">Paste from clipboard</button>' : ''}
-    <p class="gwarn" id="asErr" hidden>That doesn't look like a Cut Log meal link.</p>
-    <button class="btn" id="asGo">Show the meal</button>
-    <button class="btn ghost" id="asBack">Back to My meals</button>`);
+    <p class="gwarn" id="asErr" hidden>That doesn't look like a Cut Log ${food ? 'food' : 'meal'} link.</p>
+    <button class="btn" id="asGo">${food ? 'Show the food' : 'Show the meal'}</button>
+    <button class="btn ghost" id="asBack">${food ? (S.foods.length ? 'Back to saved foods' : 'Close') : 'Back to My meals'}</button>`);
   const go = async v => {
     const sid = shmShortId(v);
-    if (sid) { haptic(); $('asGo').disabled = true; const r = await shmFetch(sid); if ($('asGo')) $('asGo').disabled = false; if (r.m) openSharedMeal(r.m); else if ($('asErr')) { $('asErr').textContent = SHM_ERR[r.err]; $('asErr').hidden = false; } return; }
-    const m = shmParse(v); if (!m) { $('asErr').textContent = /#meal\s*$/.test(String(v).trim()) ? 'That link was cut off before the meal part. Ask for the meal to be shared again.' : 'That doesn\'t look like a Cut Log meal link.'; $('asErr').hidden = false; return; } haptic(); openSharedMeal(m); };
+    if (sid) { haptic(); $('asGo').disabled = true; const r = await shmFetch(sid); if ($('asGo')) $('asGo').disabled = false; if (r.food) openSharedFood(r.food); else if (r.m) openSharedMeal(r.m); else if ($('asErr')) { $('asErr').textContent = SHM_ERR[r.err]; $('asErr').hidden = false; } return; }
+    const sf = shfParse(v); if (sf) { haptic(); openSharedFood(sf); return; }   // v148: a food link pasted here works too
+    const m = shmParse(v); if (!m) { $('asErr').textContent = /#meal\s*$/.test(String(v).trim()) ? 'That link was cut off before the meal part. Ask for the meal to be shared again.' : `That doesn't look like a Cut Log ${food ? 'food' : 'meal'} link.`; $('asErr').hidden = false; return; } haptic(); openSharedMeal(m); };
   $('asIn').oninput = () => { $('asErr').hidden = true; };
   $('asGo').onclick = () => go($('asIn').value);
   if ($('asPaste')) $('asPaste').onclick = async () => { haptic(); let t = ''; try { t = await navigator.clipboard.readText(); } catch (e) {} if (t) { $('asIn').value = t; go(t); } else toast('Nothing to paste'); };
-  $('asBack').onclick = () => { haptic(); openMeals(); };
+  $('asBack').onclick = () => { haptic(); if (!food) openMeals(); else if (S.foods.length) openSavedFoods(); else closeSheet(); };
+}
+/* =================== v148: SHARE A FOOD ===================
+   Kan, 13 Dec 2026, 11:26 pm: "Make a feature where we can also share ingredients and not just meals", then "Built as a second copy.
+   Can be both ingredient list option and shared from saved food". One of your own foods (a scanned pack, a label you typed in) can be
+   sent on its own, from Saved foods (the food's page) or from a meal's ⓘ list (the share button next to an ingredient). The same three
+   ways as a meal: a picture card, text, or a Cut Log link (#food-<code>, or the same short #m-<id> link when signed in: the cloud doc
+   holds the code, and {t:'f'} inside it says it's a food). Built-in, restaurant and home-idea foods aren't shared: everyone has them.
+   A cooked pack shares the pack itself (the person gets the Raw / Cooked switch). Opening one shows the food and Add to Saved foods. If
+   they already have a food with that name or barcode and different numbers, it's added as a second copy, "Name (shared)", after theirs,
+   so their own food (and what a barcode scan finds) stays as it is. Same rules as meals: every value is checked (shmFood). */
+const SHF_RE = /food(?:=|-|%3D)([A-Za-z0-9_-]{8,12000})/i;
+const shfBase = f => { const g = freshFood(f); return g?.cookOf ? S.foods.find(x => x.id === g.cookOf) || PKG_SEEN.get(g.cookOf) || null : g; };
+function shfOk(f) { const g = shfBase(f); return !!(g && !NOT_SAVED.includes(g.source) && shmRef(g)?.f); }
+function shfCode(f) { const r = shmRef(shfBase(f)); return r?.f ? shmEncode({ v: 1, t: 'f', f: r.f }) : null; }
+const shfLink = f => location.origin + location.pathname + '#food-' + shfCode(f);
+function shfParse(text) {
+  const mm = String(text || '').match(SHF_RE); if (!mm) return null;
+  let o; try { const b = atob(mm[1].replace(/-/g, '+').replace(/_/g, '/')); o = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)))); } catch (e) { return null; }
+  if (!o || typeof o !== 'object' || o.v !== 1 || o.t !== 'f' || !o.f || typeof o.f !== 'object') return null;
+  return shmFood(o.f);
+}
+/* a serving (or 100 g when there's no serving): kcal, protein, carbs, fat, fibre (null = not known) */
+function shfPer(f, unit) {
+  unit = unit || (unitsFor(f).some(u => u.key === 'serving') ? 'serving' : 'g'); const q = unit === 'g' ? 100 : 1;
+  const v = calc(f, q, unit), m = entryMac({ food: f, qty: q, unit, kcal: v.kcal });
+  return { lab: unit === 'g' ? '100 g' : 'serving', k: v.kcal, p: v.pro, c: m ? m.carb : null, f: m ? m.fat : null, fib: v.fib ?? null };
+}
+const shfHas100 = f => f.kcal100 != null && unitsFor(f).some(u => u.key === 'g');
+const shfSub = f => [f.brand, f.servingG || f.servingLabel ? `Serving: ${servLabel(f)}` : ''].filter(Boolean).join(' · ');
+const shfLine = x => [x.c != null ? `${fmtG(x.c)} g carbs` : '', x.f != null ? `${fmtG(x.f)} g fat` : '', x.fib != null ? `${fmtG(x.fib)} g fibre` : ''].filter(Boolean).join(' · ');
+function shfText(f) {
+  const a = shfPer(f), L = [f.name]; if (shfSub(f)) L.push(shfSub(f));
+  L.push(`Per ${a.lab}: ${kc(a.k)} kcal · ${fmtG(a.p)} g protein${shfLine(a) ? ' · ' + shfLine(a) : ''}`);
+  if (a.lab !== '100 g' && shfHas100(f)) { const b = shfPer(f, 'g'); L.push(`Per 100 g: ${kc(b.k)} kcal · ${fmtG(b.p)} g protein${shfLine(b) ? ' · ' + shfLine(b) : ''}`); }
+  if (nsOk(f.nutri)) L.push(`Nutri-Score ${f.nutri.toUpperCase()}`);
+  if (f.barcode) L.push(`Barcode ${f.barcode}`);
+  L.push('', 'Shared from Cut Log'); return L.join('\n');
+}
+/* the picture: the meal card's size, palettes and fonts */
+function shfPaint(cv, f, pal) {
+  cv.width = SHM_W; cv.height = SHM_H; const c = cv.getContext('2d'), X = 84, W = SHM_W - X * 2;
+  c.fillStyle = pal.base; c.fillRect(0, 0, SHM_W, SHM_H);
+  pal.blobs.forEach(([col, x, y]) => { const g = c.createRadialGradient(x * SHM_W, y * SHM_H, 0, x * SHM_W, y * SHM_H, SHM_W * 0.8); g.addColorStop(0, col); g.addColorStop(1, col + '00'); c.fillStyle = g; c.fillRect(0, 0, SHM_W, SHM_H); });
+  const s = c.createLinearGradient(0, 0, 0, SHM_H); s.addColorStop(0, 'rgba(6,7,24,.30)'); s.addColorStop(.5, 'rgba(6,7,24,.45)'); s.addColorStop(1, 'rgba(6,7,24,.62)'); c.fillStyle = s; c.fillRect(0, 0, SHM_W, SHM_H);
+  const grad = (y0, y1) => { const g = c.createLinearGradient(X, y0, X + W, y1); g.addColorStop(0, pal.num[0]); g.addColorStop(1, pal.num[1]); return g; };
+  const said = [], a = shfPer(f);
+  c.textBaseline = 'alphabetic'; c.textAlign = 'left';
+  c.font = `700 30px ${RCF.b}`; c.fillStyle = pal.soft; c.letterSpacing = '6px'; c.fillText('CUT LOG · FOOD', X, 118); c.letterSpacing = '0px';
+  c.font = `800 92px ${RCF.d}`; const nl = shmWrap(c, f.name, W, 2); c.fillStyle = grad(150, 330);
+  nl.forEach((l, i) => c.fillText(l, X, 222 + i * 92)); said.push(f.name);
+  let y = 222 + (nl.length - 1) * 92 + 62;
+  if (shfSub(f)) { c.font = `500 36px ${RCF.b}`; c.fillStyle = pal.soft; c.fillText(shmFit(c, shfSub(f), W), X, y); said.push(shfSub(f)); y += 42; } else y -= 20;
+  const tw = (W - 24) / 2, th = 178;
+  [[kc(a.k), `kcal a ${a.lab}`], [`${fmtG(a.p)}g`, `protein a ${a.lab}`]].forEach(([v, k], i) => {
+    const tx = X + i * (tw + 24);
+    c.fillStyle = 'rgba(255,255,255,.09)'; c.beginPath(); c.roundRect ? c.roundRect(tx, y, tw, th, 28) : c.rect(tx, y, tw, th); c.fill();
+    c.font = `800 100px ${RCF.d}`; c.fillStyle = grad(y, y + th); c.fillText(shmFit(c, v, tw - 64), tx + 32, y + 108);
+    c.font = `500 32px ${RCF.b}`; c.fillStyle = pal.soft; c.fillText(k, tx + 32, y + 152); said.push(`${v} ${k}`);
+  });
+  y += th + 70;
+  const rows = [], b = a.lab !== '100 g' && shfHas100(f) ? shfPer(f, 'g') : null;
+  if (a.c != null) rows.push(['Carbs', `${fmtG(a.c)} g`, b?.c != null ? `${fmtG(b.c)} g` : '']);
+  if (a.f != null) rows.push(['Fat', `${fmtG(a.f)} g`, b?.f != null ? `${fmtG(b.f)} g` : '']);
+  if (a.fib != null) rows.push(['Fibre', `${fmtG(a.fib)} g`, b?.fib != null ? `${fmtG(b.fib)} g` : '']);
+  if (b) rows.unshift(['Calories', kc(a.k), kc(b.k)], ['Protein', `${fmtG(a.p)} g`, `${fmtG(b.p)} g`]);
+  if (rows.length) {
+    c.font = `700 28px ${RCF.b}`; c.fillStyle = pal.soft; c.letterSpacing = '5px'; c.fillText(`PER ${a.lab.toUpperCase()}`, b ? X + W * 0.42 : X + W * 0.62, y); if (b) c.fillText('PER 100 G', X + W * 0.74, y); c.letterSpacing = '0px';
+    y += 20;
+    rows.forEach((r, i) => { const ry = y + i * 74; c.fillStyle = 'rgba(255,255,255,.12)'; c.fillRect(X, ry + 6, W, 2);
+      c.font = `500 40px ${RCF.b}`; c.fillStyle = pal.ink; c.fillText(r[0], X, ry + 58);
+      c.fillStyle = pal.ink; c.fillText(r[1], b ? X + W * 0.42 : X + W * 0.62, ry + 58); if (b) { c.fillStyle = pal.soft; c.fillText(r[2], X + W * 0.74, ry + 58); }
+      said.push(`${r[0]} ${r[1]}${b ? ` (${r[2]} per 100 g)` : ''}`); });
+    y += rows.length * 74 + 40;
+  }
+  if (nsOk(f.nutri) && y < SHM_H - 140) { const t = `Nutri-Score ${f.nutri.toUpperCase()}`; c.font = `600 34px ${RCF.b}`; c.fillStyle = pal.ink; c.fillText(t, X, y + 24); said.push(t); }
+  c.font = `600 28px ${RCF.b}`; c.fillStyle = pal.soft; c.fillText('Made with Cut Log', X, SHM_H - 64);
+  cv.setAttribute('aria-label', said.join('. '));
+}
+/* Share this food: the meal panel's layout, ids and palettes */
+function openShareFood(f0, back) {
+  const f = shfBase(f0); if (!f || !shfOk(f)) return;
+  SHM.m = f; SHM.kind = 'food'; SHM.back = back || null;
+  const pk = shmPalKey(), code = shfCode(f);
+  openSheet('Share this food', `
+    <div class="sm-card" id="smCard"><canvas id="smCanvas" role="img"></canvas></div>
+    <div class="rc-pals" id="smPals" role="group" aria-label="Colours">${Object.entries(RC_PAL).map(([k, x]) => `<button type="button" class="rc-pal" data-sp="${k}" aria-pressed="${k === pk}" style="background:${x.blobs.slice(0, 3).map((b, i) => `radial-gradient(70% 70% at ${[20, 85, 40][i]}% ${[20, 30, 90][i]}%, ${b[0]} 0%, transparent 70%)`).join(',')},${x.base}" aria-label="${k[0].toUpperCase() + k.slice(1)}"></button>`).join('')}</div>
+    <button class="btn" id="smPic">Share as a picture</button>
+    <button class="btn ghost" id="smText">Share as text</button>
+    <button class="btn ghost" id="smLink">Send a Cut Log link</button>
+    <p class="hint" id="smHint">The picture and the text work anywhere. The link only opens in Cut Log, where whoever gets it can add this food to their own Saved foods. ${shmCloud() ? 'It’s saved with your Cut Log account, so the link stays short and works in any app.' : 'Sign in to Cut Log for a short link that works in any app.'}</p>
+    ${back ? `<button class="btn ghost" id="smBack">${esc(back.label)}</button>` : ''}`);
+  if (back) sheetBackTo(back);
+  shmDraw();
+  const stok = ++SHM.stok; SHM.short = null;
+  if (shmCloud()) {
+    const lb = $('smLink'); lb.disabled = true; lb.textContent = 'Making a short link…';
+    shmShort(null, code).then(u => { if (stok !== SHM.stok) return; SHM.short = u;
+      if ($('smLink')) { $('smLink').disabled = false; $('smLink').textContent = 'Send a Cut Log link'; }
+      if (!u && $('smHint')) $('smHint').textContent = 'The picture and the text work anywhere. Cut Log couldn’t make a short link right now (check your connection), so this link is long and Messages may cut it off. Try again in a moment.'; });
+  }
+  sheetBody.onclick = async e => {
+    const p = e.target.closest('[data-sp]');
+    if (p) { try { localStorage.setItem('cutlog.sharePal', p.dataset.sp); } catch (x) {} haptic(); sheetBody.querySelectorAll('[data-sp]').forEach(b => b.setAttribute('aria-pressed', b === p)); shmDraw(); return; }
+    if (e.target.closest('#smBack')) { haptic(); back.fn(); return; }
+    if (e.target.closest('#smPic')) {
+      haptic(); if (!SHM.file) { for (let i = 0; i < 40 && !SHM.file; i++) await new Promise(r => setTimeout(r, 100)); }
+      const fl = SHM.file; if (!fl) return;
+      if (navigator.canShare && navigator.share && navigator.canShare({ files: [fl] })) { try { await navigator.share({ files: [fl] }); } catch (x) { if (x && x.name !== 'AbortError') toast('Sharing didn’t work. Try again.'); } return; }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(fl); a.download = fl.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast('Saved the picture'); return;
+    }
+    if (e.target.closest('#smText')) {
+      haptic(); const t = shfText(f);
+      if (navigator.share) { try { await navigator.share({ text: t }); } catch (x) { if (x && x.name !== 'AbortError') shmCopy(t, 'Food copied'); } return; }
+      shmCopy(t, 'Food copied'); return;
+    }
+    if (e.target.closest('#smLink')) {
+      haptic(); const url = SHM.short || shfLink(f), t = `${f.name}: a food from Cut Log. Open the link in Cut Log to add it to your Saved foods.`;
+      if (navigator.share) { try { await navigator.share({ title: f.name, text: t, url }); } catch (x) { if (x && x.name !== 'AbortError') shmCopy(url, 'Link copied'); } return; }
+      shmCopy(url, 'Link copied'); return;
+    }
+  };
+}
+/* ---- receiving a food ---- */
+const shfNums = f => { const a = shfPer(f); return [Math.round(a.k), r1(a.p), a.lab].join('/'); };
+const shfSame = (a, b) => [b.name.toLowerCase(), `${b.name} (shared)`.toLowerCase()].includes(String(a.name || '').toLowerCase()) && shfNums(a) === shfNums(b);
+function shfInbound(code) {
+  const f = shfParse(code);
+  if (!f) { shmPending(null); toast('That food link didn’t work. Ask for a new one.'); return false; }
+  if (!S.onboarded) { shmPending(code); openShareWelcome(f, code); return true; }
+  shmPending(null); openSharedFood(f); return true;
+}
+function openSharedFood(f) {
+  const have = S.foods.find(x => shfSame(x, f));
+  const clash = !have && S.foods.find(x => (f.barcode && x.barcode === f.barcode) || x.id === f.id || x.name.toLowerCase() === f.name.toLowerCase());
+  const a = shfPer(f), b = a.lab !== '100 g' && shfHas100(f) ? shfPer(f, 'g') : null, warn = clashes(f);
+  openSheet('Shared food', `
+    <div class="food-head" id="sfHead"><strong>${esc(f.name)}</strong><span>${esc(shfSub(f))}</span>${nsOk(f.nutri) ? `<span class="ns-row">${nsBadge(f, true)}</span>` : ''}</div>
+    <p class="hint" id="sfFrom">Shared with you from Cut Log. Add it to your Saved foods to log it or use it in your meals.</p>
+    <div class="result">
+      <div><span class="num">${kc(a.k)}</span><small>kcal per ${a.lab}</small></div>
+      <div class="pro"><span class="num">${fmtG(a.p)}g</span><small>protein</small></div>
+    </div>
+    ${shfLine(a) || b ? `<p class="hint" id="sfMore">${[shfLine(a) ? `Per ${a.lab}: ${shfLine(a)}.` : '', b ? `Per 100 g: ${kc(b.k)} kcal, ${fmtG(b.p)} g protein.` : ''].filter(Boolean).join(' ')}</p>` : ''}
+    ${warn ? `<p class="gwarn av-w" id="sfAvoid">⚠ ${esc(clashTxt(warn))}, which is on your list of foods you avoid.</p>` : ''}
+    ${have ? `<p class="hint" id="sfHave">You already have this food in Saved foods.</p><button class="btn" id="sfOpen">Open it</button>`
+      : `${clash ? `<p class="hint" id="sfCopy">You already have “${esc(clash.name)}” with different numbers. This one is added as a second copy, “${esc(f.name)} (shared)”, so yours stays as it is.</p>` : ''}<button class="btn" id="sfAdd">Add to Saved foods</button>`}
+    <button class="btn ghost" id="sfNo">${have ? 'Close' : 'Not now'}</button>`);
+  $('sfNo').onclick = () => { haptic(); closeSheet(); };
+  if ($('sfOpen')) $('sfOpen').onclick = () => { haptic(); openFoodDetail(have, ''); };
+  if ($('sfAdd')) $('sfAdd').onclick = () => {
+    const food = JSON.parse(JSON.stringify(f));
+    if (clash) { food.name = `${f.name} (shared)`; food.id = 'sh' + uid(); S.foods.push(food); }   // after theirs, so a scan still finds their own
+    else S.foods.unshift(food);
+    touchMeta(); renderSettings(); haptic(); openFoodDetail(food, '');
+    toast('Added to Saved foods', { label: 'Undo', fn: () => { S.foods = S.foods.filter(x => x !== food); S.recent = S.recent.filter(r => r.food.id !== food.id); touchMeta(); renderSettings(); if (SH.open && $('sheetTitle').textContent === 'Saved food') closeSheet(); } });
+  };
 }
 /* a link opened while the app was already open (Safari reuses the page and only the # changes) */
-const shmHash = () => { const h = location.hash || ''; if (!/^#meal(=|-|%3D)/i.test(h) && !/^#m-[A-Za-z0-9]{12}$/.test(h)) return null; return h.slice(1); };
+const shmHash = () => { const h = location.hash || ''; if (!/^#(meal|food)(=|-|%3D)/i.test(h) && !/^#m-[A-Za-z0-9]{12}$/.test(h)) return null; return h.slice(1); };
 function shmClearHash() { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
 addEventListener('hashchange', () => { const c = shmHash(); if (!c) return; if (S.onboarded) shmClearHash(); if (SH.open) closeSheet(); setTimeout(() => safe(() => shmInbound(c)), 300); });
 /* after setup, a meal that was waiting opens */
@@ -4461,7 +4627,7 @@ const GUIDE = [
       'On Today and in Plan my day, tap the <b>ⓘ</b> next to a meal to see its ingredients and their numbers, scaled to how much you logged or planned. Changing the recipe later doesn\'t change days already logged.',
       'Logged foods one by one? Tap <b>Group</b> on that meal on Today and name it (<b>Save to My meals</b> keeps it). Its <b>ⓘ</b> has <b>Copy to another day</b>, <b>Add to a plan</b> and <b>Ungroup</b>.',
       'On a meal\'s How much? or ⓘ, <b>Change ingredients</b> changes that copy only: swipe one left to remove it, or add one. <b>Save as new meal</b> keeps it.',
-      '<b>Share this meal</b> (in Edit meal or a meal\'s <b>ⓘ</b>) sends a picture, the recipe as text, or a Cut Log link. A link that opened in your browser? Paste it in <b>My meals → Add a shared meal</b>.')}`, 'i-bowl', 'Build once, log in one tap'],
+      '<b>Share this meal</b> (in Edit meal or a meal\'s <b>ⓘ</b>) sends a picture, the recipe as text, or a Cut Log link. A link that opened in your browser? Paste it in <b>My meals → Add a shared meal</b>.', 'To share just one of your foods, tap <b>Share this food</b> on its page in Saved foods, or the share button next to it in a meal\'s <b>ⓘ</b>.')}`, 'i-bowl', 'Build once, log in one tap'],
   ['Weigh in', `<p class="g-lead">Your weight moves around a lot day to day. Cut Log shows the real trend underneath.</p>
     ${gStep('Choose how often in <b>You → Weigh-ins</b>: every morning, once a week, or no scale.',
       'Weigh after the bathroom, before you eat or drink.',
@@ -6929,6 +7095,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 148, d: '2026-12-13', items: ['Share a food: one of your own foods (a pack you scanned, a label you typed in) can be sent on its own, as a picture, as text or as a Cut Log link. Tap Share this food on its page in Saved foods, or the share button next to it in a meal\'s ⓘ list. Whoever gets it can add it to their Saved foods; if they already have one with that name and different numbers, it\'s added as a second copy, so theirs stays as it is. Got a link that opened in your browser? Paste it in Saved foods → Add a shared food.'] },
   { v: 147, d: '2026-12-13', items: ['Plan my day: after your latest meal time, See today\'s plan shows the ⓘ on built meals too, so you can still check what was in them. Back takes you to the same spot.'] },
   { v: 146, d: '2026-12-13', items: ['Plan my day shows your planned calories and protein as rings, like Today, with whether they land in your range. Under them are the plan\'s carbs and fat (against your ranges, if you set them in You → Carbs and fat), and each meal shows its carbs next to its calories and protein.'] },
   { v: 145, d: '2026-12-12', items: ['Turkey: whole turkey, raw and roasted, with the skin, linked by the Raw weight / Cooked switch, and roasted turkey breast without skin, by the slice or by weight. A turkey you add yourself from its label (a whole bird, legs, wings) gets the switch too.'] },
@@ -7685,7 +7852,9 @@ function openSavedFoods(q = '') {
     ${gaps.length ? `<button type="button" class="mf-row" id="fMac"><span><b>${gaps.length} food${gaps.length === 1 ? ' has' : 's have'} no carbs or fat yet</b><small>Add them from the labels, one after another</small></span><span class="mf-go">Fill in${icon('i-chev-r')}</span></button>` : ''}
     ${S.foods.length > 5 ? `<input id="fq" type="search" placeholder="Search your ${S.foods.length} foods" aria-label="Search saved foods" autocomplete="off" value="${esc(q)}">` : ''}
     <div class="list mlist" id="fList"></div>
-    <p class="hint">Tap a food to log it, fix its numbers or delete it.</p>`);
+    <p class="hint">Tap a food to log it, share it, fix its numbers or delete it.</p>
+    <button class="btn ghost" id="fShared">Add a shared food</button>`);   // v148
+  $('fShared').onclick = () => { haptic(); openAddShared(true); };
   const show = () => {
     const words = ($('fq')?.value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
     const list = S.foods.filter(f => words.every(w => (f.name + ' ' + (f.brand || '')).toLowerCase().includes(w)));
@@ -7700,6 +7869,7 @@ function openSavedFoods(q = '') {
   };
 }
 $('foodsBtn').onclick = () => openSavedFoods();
+$('foodsShared').onclick = () => { haptic(); openAddShared(true); };   // v148
 function openFoodDetail(f, fromList) {
   const back = fromList !== undefined;
   const per = f.kcalServ != null ? { k: f.kcalServ, p: f.proServ } : f.servingG ? { k: f.kcal100 * f.servingG / 100, p: (f.pro100 || 0) * f.servingG / 100 } : null;
@@ -7713,9 +7883,11 @@ function openFoodDetail(f, fromList) {
     <button class="btn" id="fdLog">Log this food</button>
     <button class="btn ghost" id="fdLbl">Nutrition label</button>
     <button class="btn ghost" id="fdEdit">Edit numbers</button>
+    ${shfOk(f) ? '<button class="btn ghost" id="fdShare">Share this food</button>' : ''}
     <button class="btn danger" id="fdDel">Delete food</button>
     ${back ? '<button class="btn ghost" id="fdBack">Back to saved foods</button>' : ''}`);
   if ($('fdBack')) $('fdBack').onclick = () => openSavedFoods(fromList);
+  if ($('fdShare')) $('fdShare').onclick = () => { haptic(); openShareFood(f, { label: 'Back to the food', fn: () => openFoodDetail(f, fromList) }); };   // v148
   $('fdLog').onclick = () => openAmount(f, S.recent.find(r => r.food.id === f.id), { back: { label: 'Back to the food', fn: () => openFoodDetail(f, fromList) } });
   $('fdLbl').onclick = () => { haptic(); const sv = unitsFor(f).some(u => u.key === 'serving'); openNutLabel(nlFromFood(f, sv ? 1 : 100, sv ? 'serving' : 'g'), { label: 'Back to the food', fn: () => openFoodDetail(f, fromList) }); };   // v142
   $('fdEdit').onclick = () => {

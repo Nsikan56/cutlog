@@ -301,6 +301,7 @@ details.shut summary::after{content:"+";transform:none}
 #burnBody{display:flex;flex-direction:column;gap:12px}
 .suggest .v small{font-family:var(--body);font-size:12px;color:var(--muted);font-weight:600;margin-left:3px}
 .suggest .v{font-size:clamp(15px,4.6vw,21px);white-space:nowrap}
+@media (max-width:359px){.suggest .v{white-space:normal;line-height:1.15}.suggest .v small{display:block;margin-left:0}}   /* v150: on very narrow phones "kcal" goes under the range instead of poking past the tile */
 
 /* toast: one-line bar above the tab bar */
 .toast{left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));transform:none;max-width:528px;margin:0 auto;
@@ -819,6 +820,17 @@ details.shut>:not(summary){opacity:0;transform:translateY(-4px);transition:opaci
 :root[data-accent="teal"][data-theme="dark"]{--protein:#8FE36B;--protein-soft:#1F3318}
 :root[data-theme="dark"]{--danger:#FF6B6B;--danger-soft:#3A1A1C}
 
+/* v151: body fat. The neck (and hips) box under the waist box while measuring; the Trends card. Theme tokens only. */
+.zbf{display:flex;flex-direction:column;gap:8px;margin-top:-4px}
+.bf-tiles .v{font-size:clamp(21px,7vw,28px);white-space:nowrap}
+.bf-tiles .v small{font-family:var(--body);font-size:13px;font-weight:600;color:var(--muted);margin-left:2px}
+.bf-chg,.bf-lost{margin:0;font-size:14px;line-height:1.45}
+.bf-chg b,.bf-lost b{font-weight:700}
+.bf-chart svg{display:block;width:100%;height:auto}
+.bf-line{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.bf-dot{fill:var(--accent);stroke:var(--surface);stroke-width:2}
+.bf-ax{font-size:11px;fill:var(--muted);font-family:var(--body)}
+.bf-set{display:flex;flex-direction:column;gap:12px}
 /* ---------- laptop / desktop layout (wide screens only; the phone layout above is untouched) ---------- */
 .side-brand{display:none}
 .col-a,.col-b{display:contents}
@@ -1301,6 +1313,8 @@ details.shut>:not(summary){opacity:0;transform:translateY(-4px);transition:opaci
   #viewTrends>#burnCard{order:2}
   #viewTrends>#ciCard{order:2}
   #viewTrends>.card:has(#tWeightChart){order:3}
+  #viewTrends>#bfCard{order:3}
+  .bf-chart{max-width:420px}   /* v151: the chart's labels stay a normal size in a wide card */
   #viewTrends>.card:has(#tCalChart){order:4}
   #viewTrends>.card:has(#tProChart){order:5}
   #viewTrends>#fibCard{order:6}

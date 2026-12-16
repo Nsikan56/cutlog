@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '149';
+const APP_V = '151';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -975,9 +975,15 @@ function slotOf(e) { return e.slot || timeSlot(e.at); }
 function defaultSlot(foodId) {
   if (PUSH_SLOT && Date.now() < PUSH_SLOT.until) return PUSH_SLOT.slot;   // v91: opened from a meal alert
   if (foodId && S.slotPref?.[foodId]) return S.slotPref[foodId];       // where you usually log this food
-  const h = new Date().getHours() + new Date().getMinutes() / 60;
-  if (day === todayIso() && h < 14 && !entriesFor(day).some(e => slotOf(e) === 'breakfast')) return 'breakfast';  // first meal of a late morning
-  return timeSlot(Date.now());
+  const h = new Date().getHours() + new Date().getMinutes() / 60, t = dayTimes(day);
+  if (day === todayIso() && h < t.lunch + 1.5 && !entriesFor(day).some(e => slotOf(e) === 'breakfast')) return 'breakfast';  // first meal of a late morning
+  return slotByTimes(h, t);
+}
+/* v150: the meal a new log goes in follows that day's meal times (You → Meal times, off days included). With the usual times
+   (8, 12:30, 6:30, 8 pm) the edges are exactly the old fixed ones: breakfast to 11:30, lunch to 4 pm, dinner to 9:30 pm.
+   Entries saved without a meal (very old ones) still use the fixed hours in timeSlot, so old days never move. */
+function slotByTimes(h, t) {
+  return h < t.lunch - 1 ? 'breakfast' : h < Math.min(t.lunch + 3.5, t.dinner - 1) ? 'lunch' : h < t.last + 1.5 ? 'dinner' : 'snacks';
 }
 function slotChips(sel) { return `<div class="chips slots" id="aSlot" role="group" aria-label="Meal">${SLOTS.map(([k, l]) => `<button class="chip" data-s="${k}" aria-pressed="${k === sel}">${l}</button>`).join('')}</div>`; }
 
@@ -3988,6 +3994,7 @@ function renderTrends() {
   $('tProHit').textContent = logged.length ? `${hit}/${logged.length}` : '–';
   $('tLogged').textContent = `${logged.length}/${range}`;
   $('tWeighed').textContent = inR.length;
+  safe(renderBodyFat);   // v151
 }
 /* v111: Trends on a laptop flows like two independent columns (Kan, 9 Nov: "a lot of real estate in the weight trend block on pc";
    "make everything align naturally"). Every card keeps its natural height and the next card moves up into the gap under the
@@ -4196,7 +4203,7 @@ function showOnboarding(step = 1) {
     if ($('obSignIn')) $('obSignIn').onclick = () => openAccount();
   }
   if (step === 2) {
-    b.innerHTML = `<div class="ob-step"><span class="ob-n">Step 1 of 2</span><h2>About you</h2><p class="hint">Your age, height and sex are used once to suggest your starting targets and aren't saved.</p></div>
+    b.innerHTML = `<div class="ob-step"><span class="ob-n">Step 1 of 2</span><h2>About you</h2><p class="hint">Your age, height and sex are used once to suggest your starting targets and aren't saved. (If you turn on body fat in Trends later, your height and sex are saved for it.)</p></div>
       <div class="ob-form">
         <label>Units ${obSeg('obUnits', [['imperial', 'lb · ft · in'], ['metric', 'kg · cm']], OB.units)}</label>
         <label>Your first name<input id="obName" maxlength="30" value="${esc(OB.name || '')}" placeholder="What should the app call you?" autocomplete="given-name"></label>
@@ -4658,7 +4665,7 @@ const GUIDE = [
       'This week only counts days you logged; days with nothing logged are named underneath. Tap it, then <b>See past weeks and months</b>, for a calendar of every day.',
       '<b>More nutrients</b>, under your food list, shows your carbs and fat and how your calories split. There\'s no carb target unless you turn one on in <b>You → Carbs and fat</b>: with calories and protein set, carbs and fat are what\'s left. Totals show once most of the day has carb data. Foods missing data are listed there; tap one to add the number from its label (scanned foods fill in by themselves), or <b>Fill in all</b> to go through them one after another. You → Saved foods has the same for every food.',
       'Fibre works the same way. Foods without fibre data aren\'t counted, so it says \"at least\". A meal counts the ingredients that have it.',
-      'With two or more meals logged, the Eaten header shows which meal is the biggest. Tap it for <b>When you eat</b>: your meals week by week, the morning after (how your weigh-in moves after bigger dinners; it waits for about two weeks of daily weigh-ins, and it\'s water, not fat), records and badges.',
+      'With two or more meals logged, the Eaten header shows which meal is the biggest. Tap it for <b>When you eat</b>: your meals week by week, the morning after (how your weigh-in moves after bigger dinners or higher-carb days; it waits for about two weeks of daily weigh-ins, and it\'s water, not fat), records and badges.',
       'Subway subs and salads are counted without sauce or cheese. Pick yours on How much? (a salad gets a double portion of sauce, like Subway does).',
       '<b>Your recap</b> is a card of your week, month or year to share in Messages, WhatsApp or Instagram. Choose whether it shows your actual weights or only the change. It shows up on Today at the start of each month.')}`, 'i-today', 'Rings, What fits, This week'],
   ['Plan my day', `<p class="g-lead">Builds a day of meals from what you actually eat, aiming for your calories and protein. It\'s under the logging buttons once you\'ve logged a few days.</p>
@@ -4694,6 +4701,7 @@ const GUIDE = [
     ${gTip('A jump of a few pounds overnight is water and salt, not fat.')}
     ${gMore('Tap the weight chart, or <b>See full weight history</b>, to see every weigh-in since you started.',
       'No scale? Measure your <b>waist</b> at the belly button every two weeks. A smaller waist means fat is coming off.',
+      'Turn on <b>body fat</b> in Trends, then measure your neck with your waist. Cut Log shows your body fat % and how much of what you lose is fat.',
       'Don\'t know your weight at all? In setup, tap <b>Estimate it</b> for a rough guess from your clothing sizes. After two weeks Cut Log asks for one real weigh-in (a pharmacy or gym scale is fine).')}`, 'i-scale', 'And why the average matters'],
   ['Trends', `<p class="g-lead">The Trends tab shows how you\'re really doing.</p>
     ${gStep('<b>Weight trend</b>: how fast you\'re losing or gaining each week, and the date you\'d reach your goal. It appears after about a week of weigh-ins.',
@@ -4721,7 +4729,7 @@ const GUIDE = [
       'Pay it back never drops below 1,800 kcal a day (or 200 under your range, if your range is lower). Going over a lowered day adds to what\'s left. Tap <b>Paying back</b> on Today to see how much is left, or stop it. Stopping before your latest meal time puts today back to your usual range too; after it, today stays and it ends from tomorrow. Stopped it by mistake? Tap it again and pick <b>Keep paying it back</b>.')}`, 'i-star', 'Eat more, or make up for it'],
   ['Settings and reminders', `<p class="g-lead">Make Cut Log yours in the <b>You</b> tab.</p>
     ${gStep('<b>Goal</b>: Cutting, Maintaining or Building, with suggested targets.',
-      '<b>Meal times</b>: when you usually eat. Plan my day and reminders use them. If your days off look different, turn on <b>different times on off days</b>.',
+      '<b>Meal times</b>: when you usually eat. Plan my day, reminders, the meal a new food goes in and "done eating" use them. If your days off look different, turn on <b>different times on off days</b>.',
       '<b>Notifications</b>: a lunch or dinner check only when that meal isn\'t logged yet, a last call before your latest meal, and a weigh-in reminder.',
       'Colours, Light or Dark, lb or kg, your saved foods, and a backup file.')}
     ${gTip('Notifications need Cut Log on your Home Screen and Cloud sync sign-in. They\'re set separately on each phone.')}
@@ -5333,27 +5341,31 @@ function shapeStats(days) {
   const light = regular.length > 1 ? regular.reduce((a, k) => !a || per[k].share < per[a].share ? k : a, null) : null;
   return { per, biggest, heavy, light, n: days.length };
 }
+/* v150: "done eating" counts against each day's own latest meal time (You → Meal times; 8 pm unless you changed it) */
+const lateOf = d => dayTimes(d).last;
+function lateWord() { const t = mealTimes(), c = timesCfg(); return c.offOn && c.off && T4({ ...t, ...c.off }).last !== t.last ? 'your latest meal time' : hShort(t.last).toLowerCase(); }
+const lateDesc = x => x.replace('by 8 pm', 'by ' + lateWord());
 function shapeLate(days) {
   const hs = days.map(d => ({ d, h: lastHour(d) })).filter(x => x.h != null);
   if (hs.length < 5) return null;
   const sorted = hs.map(x => x.h).sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
   let best = { n: 0, end: null }, run = 0, prev = null;
-  hs.forEach(x => { run = x.h < SHAPE_LATE && (run && prev === shift(x.d, -1)) ? run + 1 : x.h < SHAPE_LATE ? 1 : 0; prev = x.d;
+  hs.forEach(x => { const e = x.h < lateOf(x.d); run = e && (run && prev === shift(x.d, -1)) ? run + 1 : e ? 1 : 0; prev = x.d;
     if (run && run >= best.n) best = { n: run, end: x.d }; });   // ties go to the latest run
-  return { med, early: hs.filter(x => x.h < SHAPE_LATE).length, n: hs.length, best };
+  return { med, early: hs.filter(x => x.h < lateOf(x.d)).length, n: hs.length, best };
 }
 /* the morning after: the change from that morning's weigh-in to the next, after bigger vs lighter dinners (split at the median) */
 const AFTER_MIN = 0.3;   // lb: a smaller gap isn't worth calling a link
 function shapeAfter(days) {
   const pairs = days.filter(d => S.weights[d] != null && S.weights[shift(d, 1)] != null)
-    .map(d => ({ d, din: slotSums(d).dinner.kcal, tot: dayTotals(d).kcal, dw: S.weights[shift(d, 1)] - S.weights[d] }));
+    .map(d => ({ d, din: slotSums(d).dinner.kcal, tot: dayTotals(d).kcal, carb: (m => m.enough ? m.carb : 0)(dayMac(d)), dw: S.weights[shift(d, 1)] - S.weights[d] }));
   const split = key => { const p = pairs.filter(x => x[key] > 0).sort((a, b) => a[key] - b[key]); if (p.length < 2 * SHAPE_PAIRS) return null;
     const h = Math.floor(p.length / 2), lo = p.slice(0, h), hi = p.slice(p.length - h), avg = a => a.reduce((s, x) => s + x.dw, 0) / a.length;
     // v81: the gap only counts as a link when it's clearly bigger than the usual night-to-night swing (about two standard errors)
     const sd = Math.sqrt([lo, hi].reduce((t, g) => { const m = avg(g); return t + g.reduce((u, x) => u + (x.dw - m) ** 2, 0); }, 0) / Math.max(1, lo.length + hi.length - 2));
     const gap = avg(hi) - avg(lo), se = sd * Math.sqrt(1 / lo.length + 1 / hi.length);
     return { lo: avg(lo), hi: avg(hi), cut: (lo[lo.length - 1][key] + hi[0][key]) / 2, n: lo.length + hi.length, sd, clear: Math.abs(gap) >= Math.max(2 * se, AFTER_MIN) }; };
-  return { pairs: pairs.length, din: split('din'), day: split('tot') };
+  return { pairs: pairs.length, din: split('din'), day: split('tot'), carb: split('carb'), carbN: pairs.filter(x => x.carb > 0).length };   // v150: carbs too
 }
 function shapeRecords(days) {
   const rec = {};
@@ -5394,7 +5406,7 @@ function renderShapePanel() {
   let h = `<p class="hint" id="shIntro">From the ${s.n} days you logged ${span}. Today isn’t counted until it’s over.</p>`
     + `<div class="sh-bar" aria-hidden="true">${bar}</div><div class="sh-meals" id="shMeals">${rows}</div><p class="sh-sum" id="shSum">${sum}</p>` + shapeWeeksHtml(days);
   if (late) {
-    h += `<h3 class="hs-h">When you finish eating</h3><p class="sh-p" id="shLate">You usually log your last food around <b>${esc(hourText(late.med))}</b>. Done before 8 pm on <b>${late.early} of ${late.n}</b> days.</p>`;
+    h += `<h3 class="hs-h">When you finish eating</h3><p class="sh-p" id="shLate">You usually log your last food around <b>${esc(hourText(late.med))}</b>. Done before ${esc(lateWord())} on <b>${late.early} of ${late.n}</b> days.</p>`;
   }
   // the morning after
   h += `<h3 class="hs-h">The morning after</h3>`;
@@ -5410,13 +5422,26 @@ function renderShapePanel() {
     const need = Object.keys(S.weights).length;
     h += `<p class="sh-p" id="shAfterNote">${need ? `This needs a morning weigh-in the day after at least ${2 * SHAPE_PAIRS} logged days with dinner (about two weeks of daily weigh-ins), so a single salty dinner can’t skew it. You have ${after.pairs} so far in this range.` : 'Weigh in in the mornings and this shows how the scale moves after bigger dinners compared with lighter ones.'}</p>`;
   }
+  // v150: carbs and the morning scale (Kan, 15 Dec: carb follow-up parked since v84). Stored carbs hold water, so a high-carb day
+  // often shows on the next morning's weigh-in. Same split, minimums and honest framing as the dinner one; days count only when
+  // most of the day has carb data (dayMac().enough).
+  if (after.carb) {
+    const a = after.carb, gap = a.hi - a.lo;
+    h += `<div class="sh-after" id="shCarb"><div><span class="k">After higher-carb days</span>${dw(a.hi, a.clear)}<small>over about ${Math.round(a.cut / 10) * 10}g carbs</small></div><div><span class="k">After lower-carb days</span>${dw(a.lo, a.clear)}<small>under that</small></div></div>`
+      + `<p class="sh-p" id="shCarbNote">From ${a.n} days with carb data. `
+      + (a.clear && gap > 0 ? 'Carbs are stored with water, so a high-carb day shows up the next morning. It’s water, not fat, and it evens out.'
+        : a.clear ? 'Higher-carb days haven’t meant a higher scale so far.'
+        : `No clear link yet: it’s within your normal swing (±${toW(a.sd).toFixed(1)} ${wU()}).`) + '</p>';
+  } else if (after.carbN) {
+    h += `<p class="sh-p" id="shCarbNote">Carbs and the scale show here after ${2 * SHAPE_PAIRS} mornings that follow a day with carb data. You have ${after.carbN} so far in this range.</p>`;
+  }
   // records
   const tileR = (key, ico, k, v, sub, d) => `<button class="sh-rec" data-rec="${key}" data-sd="${d}"><span class="ico" aria-hidden="true">${ico}</span><span class="k">${k}</span><b>${v}</b><small>${esc(sub)}</small></button>`;
   const when = r => `${r.l} · ${shortDate(r.d)}`;
   let tiles = '';
   if (rec.pro) tiles += tileR('pro', '💪', 'Most protein in one meal', `${Math.round(rec.pro.v)}<small>g</small>`, when(rec.pro), rec.pro.d);
   if (rec.light) tiles += tileR('light', '🪶', 'Lightest dinner', `${kc(rec.light.v)}<small> kcal</small>`, shortDate(rec.light.d), rec.light.d);
-  if (late && late.best.n) tiles += tileR('early', '🌙', 'Done by 8 pm', `${late.best.n}<small> day${late.best.n > 1 ? 's' : ''} in a row</small>`, `best run, to ${shortDate(late.best.end)}`, late.best.end);
+  if (late && late.best.n) tiles += tileR('early', '🌙', lateWord().startsWith('your') ? 'Done by your latest meal' : 'Done by ' + lateWord(), `${late.best.n}<small> day${late.best.n > 1 ? 's' : ''} in a row</small>`, `best run, to ${shortDate(late.best.end)}`, late.best.end);
   if (rec.big) tiles += tileR('big', '🍽️', 'Biggest meal', `${kc(rec.big.v)}<small> kcal</small>`, when(rec.big), rec.big.d);
   h += `<h3 class="hs-h">Records</h3><div class="sh-recs" id="shRecs">${tiles}</div><p class="hint">Tap a record to open that day. A big meal now and then is fine; the week decides.</p>` + badgesHtml();
   box.innerHTML = h;
@@ -5464,7 +5489,7 @@ function badgeState() {
   for (let d = first; d < t; d = shift(d, 1)) {
     const tt = dayTotals(d); if (!tt) continue;
     const o = slotSums(d), h = lastHour(d);
-    run = h != null && h < SHAPE_LATE ? (prev === shift(d, -1) ? run + 1 : 1) : 0; prev = run ? d : null;
+    run = h != null && h < lateOf(d) ? (prev === shift(d, -1) ? run + 1 : 1) : 0; prev = run ? d : null;
     hit('early7', run, d); hit('early14', run, d);
     const main = ['breakfast', 'lunch', 'dinner'];
     if (main.every(k => o[k].pro >= 30)) spread++; hit('spread7', spread, d);
@@ -5485,13 +5510,13 @@ function checkBadges() {
   save([...seen, ...fresh]);
   if (msSilent) return;
   const recent = shift(todayIso(), -2);   // only cheer badges earned yesterday or the day before, never old history arriving by sync
-  fresh.filter(id => st[id].at >= recent).slice(-2).forEach(id => { const b = BADGES.find(x => x[0] === id); celQueue.push({ title: `Badge earned: ${b[2]} ${b[1]}`, sub: `${b[3]}. See all your badges in When you eat.` }); });
+  fresh.filter(id => st[id].at >= recent).slice(-2).forEach(id => { const b = BADGES.find(x => x[0] === id); celQueue.push({ title: `Badge earned: ${b[2]} ${b[1]}`, sub: `${lateDesc(b[3])}. See all your badges in When you eat.` }); });
   if (celQueue.length) setTimeout(showNextCel, 600);
 }
 function badgesHtml() {
   const st = badgeState();
   const tile = ([id, ico, name, desc, need]) => { const o = st[id], got = !!o.at, cur = Math.min(o.cur, need);
-    return `<${got ? `button data-sd="${o.at}"` : 'div'} class="sh-badge${got ? ' got' : ''}" data-badge="${id}"><span class="ico" aria-hidden="true">${ico}</span><b>${esc(name)}</b><small>${esc(desc)}</small>`
+    return `<${got ? `button data-sd="${o.at}"` : 'div'} class="sh-badge${got ? ' got' : ''}" data-badge="${id}"><span class="ico" aria-hidden="true">${ico}</span><b>${esc(name)}</b><small>${esc(lateDesc(desc))}</small>`
       + (got ? `<em>Earned ${esc(parseIso(o.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</em>` : `<span class="sh-prog" role="img" aria-label="${cur} of ${need}"><i style="width:${(cur / need * 100).toFixed(1)}%"></i></span><em>${cur} / ${need}${id === 'pro50' ? 'g' : ''}</em>`)
       + `</${got ? 'button' : 'div'}>`; };
   const n = BADGES.filter(b => st[b[0]].at).length;
@@ -7162,6 +7187,8 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 151, d: '2026-12-15', items: ['Body fat: turn it on from the Body fat card in Trends (it asks for your height once). Measure your neck with your waist every two weeks and Cut Log works out your body fat % with the US Navy tape method, plus your fat and lean weight, so you can see how much of what you lose is fat. No neck measurement? It falls back to a waist-only estimate and says so.'] },
+  { v: 150, d: '2026-12-15', items: ['New foods go in the right meal by your own Meal times (off days included), and When you eat counts "done eating" by your latest meal time instead of a fixed 8 pm.', 'When you eat shows how the scale moves after higher-carb days compared with lower-carb ones, once there are about two weeks of daily weigh-ins and carb data. It\'s water, not fat.', 'On very narrow phones, the burn card\'s "kcal" no longer pokes past its tile.'] },
   { v: 149, d: '2026-12-14', items: ['Canned beans, chickpeas and corn: when you add one from its label, turn on Canned, and you drain it and give the can size. The label\'s serving includes the liquid, so Cut Log spreads the whole can\'s calories over the drained beans (a 540 mL can drains to about 313 g). Then log by g drained, g with liquid (straight from the can) or the whole can. Weighed a drained can? Enter it on How much? to make it exact.'] },
   { v: 148, d: '2026-12-13', items: ['Share a food: one of your own foods (a pack you scanned, a label you typed in) can be sent on its own, as a picture, as text or as a Cut Log link. Tap Share this food on its page in Saved foods, or the share button next to it in a meal\'s ⓘ list. Whoever gets it can add it to their Saved foods; if they already have one with that name and different numbers, it\'s added as a second copy, so theirs stays as it is. Got a link that opened in your browser? Paste it in Saved foods → Add a shared food.'] },
   { v: 147, d: '2026-12-13', items: ['Plan my day: after your latest meal time, See today\'s plan shows the ⓘ on built meals too, so you can still check what was in them. Back takes you to the same spot.'] },
@@ -7854,6 +7881,12 @@ function renderWaist() {
   const last = z[z.length - 1], first = z[0], editing = f.dataset.editing === '1', fresh = f.dataset.fresh === '1';
   const logged = !!last && !editing && !fresh && daysBetween(last.date, t) < WAIST_EVERY;
   f.hidden = logged; $('zDone').hidden = !logged;
+  const bf = bfSet(); $('zBf').hidden = !bf || logged; $('zHip').hidden = bf?.sex !== 'female';   // v151: body fat
+  if (bf && !logged && ![$('zNeck'), $('zHip')].includes(document.activeElement)) {
+    const d0 = editing && last ? last.date : null;
+    $('zNeck').value = d0 && bf.neck?.[d0] != null ? fL(bf.neck[d0]) : ''; $('zHip').value = d0 && bf.hip?.[d0] != null ? fL(bf.hip[d0]) : '';
+    $('zNeck').placeholder = `Neck, below the Adam's apple (${lU()})`; $('zHip').placeholder = `Hips, at the widest part (${lU()})`;
+  }
   if (logged) {
     $('zNum').textContent = fL(last.v);
     $('zTag').textContent = last.date === t ? 'Logged today' : `Measured ${shortDate(last.date)}`;
@@ -7885,13 +7918,150 @@ $('zSave').onclick = () => {
   const v = parseFloat($('zIn').value), t = todayIso(), f = $('zForm');   // entered in inches or cm
   if (!(fromL(v) >= 15 && fromL(v) <= 80)) { toast(`Enter your waist in ${metric() ? 'centimetres' : 'inches'}.`); return; }
   const z = waistArr(), d = f.dataset.editing === '1' && z.length ? z[z.length - 1].date : t;
+  /* v151: the neck (and hips for women) for body fat, optional; checked before anything is saved */
+  const bf = bfSet(), nk = $('zNeck').value.trim(), hp = $('zHip').value.trim(), nI = fromL(parseFloat(nk)), hI = fromL(parseFloat(hp));
+  if (bf && nk && !(nI >= 8 && nI <= 30)) { toast(`Enter your neck in ${metric() ? 'centimetres' : 'inches'}.`); return; }
+  if (bf?.sex === 'female' && hp && !(hI >= 20 && hI <= 80)) { toast(`Enter your hips in ${metric() ? 'centimetres' : 'inches'}.`); return; }
   S.waist[d] = metric() ? Math.round(fromL(v) * 100) / 100 : Math.round(v * 4) / 4; touchDay(d);
+  if (bf) { const rd = x => metric() ? Math.round(x * 100) / 100 : Math.round(x * 4) / 4;
+    bf.neck ||= {}; bf.hip ||= {};
+    if (nk) bf.neck[d] = rd(nI); else delete bf.neck[d];
+    if (bf.sex === 'female') { if (hp) bf.hip[d] = rd(hI); else delete bf.hip[d]; }
+    $('zNeck').value = ''; $('zHip').value = ''; touchMeta(); }
   delete f.dataset.editing; delete f.dataset.fresh; $('zIn').value = ''; $('zIn').blur();
   renderWaist(); replay($('zDone'), 'done-in'); haptic(); toast('Waist saved');
 };
 $('zEdit').onclick = () => { $('zForm').dataset.editing = '1'; renderWaist(); replay($('zForm'), 'fade-in'); $('zIn').focus(); $('zIn').select(); };
 $('zNew').onclick = () => { $('zForm').dataset.fresh = '1'; renderWaist(); replay($('zForm'), 'fade-in'); $('zIn').focus(); };
 $('zIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('zSave').click(); });
+['zNeck', 'zHip'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('zSave').click(); }));
+/* ---------- v151: BODY FAT (Kan, 15 Dec 2026: "Is there a way to know my body fat percentage from my measurements? And can we
+   incorporate that into the app?"). He chose: the US Navy tape formula as the number, the waist-only RFM only as a backup when no neck
+   was measured, height saved and synced, and the result on Trends (a neck box in the Waist card, only once body fat is on).
+   Stored inside S.targets (syncs with the targets; nothing new at the top level): body = {h (height, inches), sex ('male'|'female'),
+   neck: {date: inches}, hip: {date: inches} (women)}. Waist stays where it was (S.waist). Everything else is worked out when shown.
+   Navy (inches, log10): men 86.010·log(waist − neck) − 70.041·log(height) + 36.76; women 163.205·log(waist + hips − neck)
+   − 97.684·log(height) − 78.387. RFM: men 64 − 20 × height ÷ waist, women 76 − 20 × height ÷ waist. A waist reading uses the latest neck
+   (and hips) measured on or before it within BF_NECK_DAYS. Fat and lean weight use the average weigh-in within 3 days of it. */
+const BF_NECK_DAYS = 60;
+const bfSet = () => { const b = S.targets?.body; return b && b.h >= 48 && b.h <= 90 && (b.sex === 'male' || b.sex === 'female') ? b : null; };
+function bfNear(map, d, days) {
+  let best = null;
+  Object.entries(map || {}).forEach(([k, v]) => { if (k <= d && daysBetween(k, d) <= days && (!best || k > best[0])) best = [k, +v]; });
+  return best ? best[1] : null;
+}
+function bfCalc(sex, h, w, n, hip) {
+  const L = Math.log10;
+  if (n != null) {
+    const x = sex === 'female' ? (hip != null ? w + hip - n : null) : w - n;
+    if (x > 0) { const p = sex === 'female' ? 163.205 * L(x) - 97.684 * L(h) - 78.387 : 86.010 * L(x) - 70.041 * L(h) + 36.76;
+      if (p >= 2 && p <= 65) return { p, nav: true }; }
+  }
+  const p = (sex === 'female' ? 76 : 64) - 20 * h / w;
+  return p >= 2 && p <= 65 ? { p, nav: false } : null;
+}
+function bfWeight(d) {
+  const a = weightsArr(), v = avgBetween(a, shift(d, -3), shift(d, 3));
+  if (v != null) return v;
+  let best = null; a.forEach(x => { const g = Math.abs(daysBetween(x.date, d)); if (g <= 10 && (!best || g < best.g)) best = { g, lb: x.lb }; });
+  return best ? best.lb : null;
+}
+function bfPoints() {
+  const b = bfSet(); if (!b) return [];
+  return waistArr().map(z => {
+    const r = bfCalc(b.sex, b.h, z.v, bfNear(b.neck, z.date, BF_NECK_DAYS), bfNear(b.hip, z.date, BF_NECK_DAYS)); if (!r) return null;
+    const lb = bfWeight(z.date);
+    return { date: z.date, p: r.p, nav: r.nav, lb, fat: lb != null ? lb * r.p / 100 : null, lean: lb != null ? lb * (1 - r.p / 100) : null };
+  }).filter(Boolean);
+}
+const bfDay = d => parseIso(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+function bfChart(pts) {
+  const W = 320, H = 120, px = 34, py = 14, t0 = parseIso(pts[0].date), span = Math.max(1, parseIso(pts[pts.length - 1].date) - t0);
+  const lo = Math.floor(Math.min(...pts.map(q => q.p)) - 1), hi = Math.ceil(Math.max(...pts.map(q => q.p)) + 1);
+  const X = d => px + (parseIso(d) - t0) / span * (W - 2 * px), Y = p => py + (hi - p) / (hi - lo) * (H - 2 * py - 12);
+  const line = pts.map((q, i) => `${i ? 'L' : 'M'}${X(q.date).toFixed(1)},${Y(q.p).toFixed(1)}`).join('');
+  const dots = pts.map(q => `<circle class="bf-dot" cx="${X(q.date).toFixed(1)}" cy="${Y(q.p).toFixed(1)}" r="4.5"/>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Body fat at each waist measurement, from ${pts[0].p.toFixed(1)}% to ${pts[pts.length - 1].p.toFixed(1)}%">`
+    + `<text class="bf-ax" x="0" y="${py + 4}">${hi}%</text><text class="bf-ax" x="0" y="${H - 22}">${lo}%</text>`
+    + `<path class="bf-line" d="${line}"/>${dots}`
+    + `<text class="bf-ax" x="${px}" y="${H - 2}">${bfDay(pts[0].date)}</text><text class="bf-ax" x="${W - px}" y="${H - 2}" text-anchor="end">${bfDay(pts[pts.length - 1].date)}</text></svg>`;
+}
+function renderBodyFat() {
+  const card = $('bfCard'), body = $('bfBody'), b = bfSet(), z = waistArr();
+  card.hidden = !b && !z.length;   // shows once you've measured your waist, or once body fat is set up
+  if (card.hidden) return;
+  if (!b) {
+    $('bfWhen').textContent = '';
+    body.innerHTML = `<p class="hint">See your body fat % from your waist and neck, and how much of what you lose is fat. It needs your height, saved once.</p><button class="btn ghost" id="bfStart" type="button">Set up body fat</button>`;
+    return;
+  }
+  const pts = bfPoints(), last = pts[pts.length - 1], set = `<button class="linkbtn more-link" id="bfSetBtn" type="button">Body fat settings</button>`;
+  if (!last) {
+    $('bfWhen').textContent = '';
+    body.innerHTML = `<p class="hint">Measure your waist${b.sex === 'female' ? ', hips' : ''} and neck in the Waist card on Today. Your body fat shows here after the first one.</p>${set}`;
+    return;
+  }
+  const first = pts.find(q => q.nav === last.nav), same = pts.filter(q => q.nav === last.nav), sg = x => (x > 0 ? '+' : x < 0 ? '−' : '');
+  $('bfWhen').textContent = last.nav ? 'Navy tape method' : 'Waist only';
+  const tiles = `<div class="wstats bf-tiles"><div><span class="k">Body fat</span><span class="v" id="bfPct">${last.p.toFixed(1)}<small>%</small></span></div>`
+    + `<div><span class="k">Fat</span><span class="v" id="bfFat">${last.fat != null ? fW(last.fat) : '–'}<small>${last.fat != null ? wU() : ''}</small></span></div>`
+    + `<div><span class="k">Lean</span><span class="v" id="bfLean">${last.lean != null ? fW(last.lean) : '–'}<small>${last.lean != null ? wU() : ''}</small></span></div></div>`;
+  let chg = '';
+  if (first !== last) {
+    const dp = Math.round((last.p - first.p) * 10) / 10, parts = [`body fat <b>${sg(dp)}${Math.abs(dp).toFixed(1)} points</b>`];
+    if (first.fat != null && last.fat != null) {
+      const df = last.fat - first.fat, dl = last.lean - first.lean;
+      parts.push(`fat <b>${sg(+fW(df) ? df : 0)}${fW(Math.abs(df))} ${wU()}</b>`, `lean <b>${sg(+fW(dl) ? dl : 0)}${fW(Math.abs(dl))} ${wU()}</b>`);
+    }
+    chg = `<p class="bf-chg" id="bfChg">Since ${bfDay(first.date)}: ${parts.join(', ')}.</p>`;
+  }
+  let lost = '';
+  if (first !== last && first.lb != null && last.lb != null && first.fat != null && daysBetween(first.date, last.date) >= 28 && same.length >= 3) {
+    const wl = first.lb - last.lb, fl = first.fat - last.fat;
+    if (wl >= 2) lost = `<p class="bf-lost" id="bfLost">${fl >= wl ? `All of the ${fW(wl)} ${wU()} you've lost is fat, by this estimate.`
+      : fl > 0 ? `Of the ${fW(wl)} ${wU()} you've lost, about <b>${fW(fl)} ${wU()}</b> (${Math.round(fl / wl * 100)}%) is fat.`
+      : `The ${fW(wl)} ${wU()} you've lost isn't showing as fat yet. Give it a few more measurements.`}</p>`;
+  }
+  let note = last.nav ? 'US Navy tape method: usually within 3–4% of a body scan. Watch the trend, not one reading.'
+    : `Waist-only estimate: no neck measurement in the last ${BF_NECK_DAYS} days. It reads high for people with a lot of muscle. Add your neck next time for the Navy method.`;
+  /* the chart shows only readings made the same way as the latest: a waist-only reading next to a Navy one would look like a big drop */
+  const other = pts.length - same.length;
+  if (other && last.nav) note += ` ${other} earlier waist-only ${other === 1 ? 'reading isn\'t' : 'readings aren\'t'} compared, since ${other === 1 ? 'it uses' : 'they use'} a different formula.`;
+  body.innerHTML = tiles + chg + lost + (same.length >= 2 ? `<div class="bf-chart" id="bfChart">${bfChart(same)}</div>` : '')
+    + `<p class="hint" id="bfNote">${note}</p>${set}`;
+}
+$('bfBody').onclick = e => { if (e.target.closest('#bfStart, #bfSetBtn')) openBodyFat(); };
+function openBodyFat() {
+  const b = bfSet(), m = metric(), hIn = b?.h, ft = hIn ? Math.floor(Math.round(hIn) / 12) : '', inch = hIn ? Math.round(hIn) % 12 : '';
+  let sex = b?.sex || '';
+  const hBox = m ? `<label>Height (cm)<input id="bfH" type="number" inputmode="decimal" min="120" max="230" value="${hIn ? Math.round(hIn * 2.54) : ''}"></label>`
+    : `<div class="grid2"><label>Height (ft)<input id="bfFt" type="number" inputmode="numeric" min="4" max="7" value="${ft}"></label><label>(in)<input id="bfIn" type="number" inputmode="numeric" min="0" max="11" value="${inch}"></label></div>`;
+  openSheet('Body fat', `<div class="bf-set" id="bfSetWrap">
+    <p class="hint">Cut Log works out your body fat from your waist and neck${'' /* hips for women, told below */}, using the US Navy tape method. It needs your height and which formula to use, saved with your settings.</p>
+    ${hBox}
+    <div class="ob-label">Formula</div>
+    <div class="seg2" id="bfSex" role="group" aria-label="Formula"><button type="button" data-v="male">Men</button><button type="button" data-v="female">Women</button></div>
+    <p class="hint" id="bfHow"></p>
+    <button class="btn" id="bfSave" type="button">${b ? 'Save' : 'Turn on body fat'}</button>
+    ${b ? '<button class="linkbtn fd-off" id="bfOff" type="button">Turn off body fat</button>' : ''}</div>`);
+  const how = () => { $('bfSex').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === sex)));
+    $('bfHow').innerHTML = `How to measure, every two weeks with your waist: <b>neck</b> just below the Adam's apple, tape level${sex === 'female' ? ', and <b>hips</b> at the widest part' : ''}. Relaxed, not pulled tight. Doing it the same way each time matters more than being exact.`; };
+  how();
+  $('bfSex').onclick = e => { const x = e.target.closest('button'); if (x) { sex = x.dataset.v; how(); } };
+  $('bfSave').onclick = () => {
+    const h = m ? +$('bfH').value / 2.54 : (+$('bfFt').value) * 12 + (+$('bfIn').value || 0);
+    if (!(h >= 48 && h <= 90)) { toast('Enter your height.'); return; }
+    if (!sex) { toast('Pick Men or Women.'); return; }
+    const was = S.targets.body;
+    S.targets.body = Object.assign({ neck: {}, hip: {} }, was, { h: Math.round(h * 10) / 10, sex });
+    touchMeta(); closeSheet(); renderWaist(); if (typeof tab !== 'undefined' && tab === 'trends') safe(renderTrends); haptic();
+    toast(was ? 'Body fat settings saved' : 'Body fat is on');
+  };
+  if ($('bfOff')) $('bfOff').onclick = () => {
+    const was = S.targets.body; delete S.targets.body; touchMeta(); closeSheet(); renderWaist(); if (typeof tab !== 'undefined' && tab === 'trends') safe(renderTrends);
+    toast('Body fat is off', { label: 'Undo', fn: () => { S.targets.body = was; touchMeta(); renderWaist(); if (typeof tab !== 'undefined' && tab === 'trends') safe(renderTrends); } });
+  };
+}
 $('tForm').onsubmit = e => {
   e.preventDefault();
   const lo = +$('tLo').value, hi = +$('tHi').value, pr = +$('tPro').value, g = rW(fromW(+$('tGoal').value)), sw = $('tStart').value.trim();

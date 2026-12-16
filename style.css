@@ -831,6 +831,12 @@ details.shut>:not(summary){opacity:0;transform:translateY(-4px);transition:opaci
 .bf-dot{fill:var(--accent);stroke:var(--surface);stroke-width:2}
 .bf-ax{font-size:11px;fill:var(--muted);font-family:var(--body)}
 .bf-set{display:flex;flex-direction:column;gap:12px}
+/* v152: the card's contents get the same 12px gaps as every other card (they were touching), empty tiles before the first reading */
+#bfBody{display:flex;flex-direction:column;gap:12px}
+#bfBody>*{flex-shrink:0}
+#bfBody .more-link{align-self:flex-start}
+.bf-ghost .v{color:var(--muted);opacity:.55}
+.bf-chg+.bf-lost{margin-top:-6px}
 /* ---------- laptop / desktop layout (wide screens only; the phone layout above is untouched) ---------- */
 .side-brand{display:none}
 .col-a,.col-b{display:contents}

@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '151';
+const APP_V = '152';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -7187,6 +7187,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 152, d: '2026-12-16', items: ['Body fat card: a waist-only reading now has an Add your neck button that opens the neck box on Today for you, so the Navy method takes one tap to find. The card\'s text, chart and notes have proper space between them, and before the first reading it shows the tiles it will fill in.'] },
   { v: 151, d: '2026-12-15', items: ['Body fat: turn it on from the Body fat card in Trends (it asks for your height once). Measure your neck with your waist every two weeks and Cut Log works out your body fat % with the US Navy tape method, plus your fat and lean weight, so you can see how much of what you lose is fat. No neck measurement? It falls back to a waist-only estimate and says so.'] },
   { v: 150, d: '2026-12-15', items: ['New foods go in the right meal by your own Meal times (off days included), and When you eat counts "done eating" by your latest meal time instead of a fixed 8 pm.', 'When you eat shows how the scale moves after higher-carb days compared with lower-carb ones, once there are about two weeks of daily weigh-ins and carb data. It\'s water, not fat.', 'On very narrow phones, the burn card\'s "kcal" no longer pokes past its tile.'] },
   { v: 149, d: '2026-12-14', items: ['Canned beans, chickpeas and corn: when you add one from its label, turn on Canned, and you drain it and give the can size. The label\'s serving includes the liquid, so Cut Log spreads the whole can\'s calories over the drained beans (a 540 mL can drains to about 313 g). Then log by g drained, g with liquid (straight from the can) or the whole can. Weighed a drained can? Enter it on How much? to make it exact.'] },
@@ -7986,19 +7987,22 @@ function bfChart(pts) {
     + `<path class="bf-line" d="${line}"/>${dots}`
     + `<text class="bf-ax" x="${px}" y="${H - 2}">${bfDay(pts[0].date)}</text><text class="bf-ax" x="${W - px}" y="${H - 2}" text-anchor="end">${bfDay(pts[pts.length - 1].date)}</text></svg>`;
 }
+/* v152: before the first reading, the card shows the three tiles it will fill in, empty (Kan: "UI for this isn't great") */
+const bfGhost = () => `<div class="wstats bf-tiles bf-ghost" id="bfGhost" aria-hidden="true"><div><span class="k">Body fat</span><span class="v">–<small>%</small></span></div>`
+  + `<div><span class="k">Fat</span><span class="v">–<small>${wU()}</small></span></div><div><span class="k">Lean</span><span class="v">–<small>${wU()}</small></span></div></div>`;
 function renderBodyFat() {
   const card = $('bfCard'), body = $('bfBody'), b = bfSet(), z = waistArr();
   card.hidden = !b && !z.length;   // shows once you've measured your waist, or once body fat is set up
   if (card.hidden) return;
   if (!b) {
-    $('bfWhen').textContent = '';
-    body.innerHTML = `<p class="hint">See your body fat % from your waist and neck, and how much of what you lose is fat. It needs your height, saved once.</p><button class="btn ghost" id="bfStart" type="button">Set up body fat</button>`;
+    $('bfWhen').textContent = 'Not set up';
+    body.innerHTML = bfGhost() + `<p class="hint">Your body fat %, plus how much of what you lose is fat. It works from your waist and neck, and needs your height once.</p><button class="btn ghost" id="bfStart" type="button">Set up body fat</button>`;
     return;
   }
   const pts = bfPoints(), last = pts[pts.length - 1], set = `<button class="linkbtn more-link" id="bfSetBtn" type="button">Body fat settings</button>`;
   if (!last) {
-    $('bfWhen').textContent = '';
-    body.innerHTML = `<p class="hint">Measure your waist${b.sex === 'female' ? ', hips' : ''} and neck in the Waist card on Today. Your body fat shows here after the first one.</p>${set}`;
+    $('bfWhen').textContent = 'Waiting for a measurement';
+    body.innerHTML = bfGhost() + `<p class="hint">Measure your waist${b.sex === 'female' ? ', hips' : ''} and neck in the Waist card on Today. Your body fat shows here after the first one.</p>${set}`;
     return;
   }
   const first = pts.find(q => q.nav === last.nav), same = pts.filter(q => q.nav === last.nav), sg = x => (x > 0 ? '+' : x < 0 ? '−' : '');
@@ -8023,14 +8027,24 @@ function renderBodyFat() {
       : `The ${fW(wl)} ${wU()} you've lost isn't showing as fat yet. Give it a few more measurements.`}</p>`;
   }
   let note = last.nav ? 'US Navy tape method: usually within 3–4% of a body scan. Watch the trend, not one reading.'
-    : `Waist-only estimate: no neck measurement in the last ${BF_NECK_DAYS} days. It reads high for people with a lot of muscle. Add your neck next time for the Navy method.`;
+    : `Waist-only estimate: no neck measurement in the last ${BF_NECK_DAYS} days. It reads high for people with a lot of muscle. Add your neck for the Navy method, which is more accurate.`;
   /* the chart shows only readings made the same way as the latest: a waist-only reading next to a Navy one would look like a big drop */
   const other = pts.length - same.length;
   if (other && last.nav) note += ` ${other} earlier waist-only ${other === 1 ? 'reading isn\'t' : 'readings aren\'t'} compared, since ${other === 1 ? 'it uses' : 'they use'} a different formula.`;
   body.innerHTML = tiles + chg + lost + (same.length >= 2 ? `<div class="bf-chart" id="bfChart">${bfChart(same)}</div>` : '')
-    + `<p class="hint" id="bfNote">${note}</p>${set}`;
+    + `<p class="hint" id="bfNote">${note}</p>`
+    + (last.nav ? '' : `<button class="btn ghost" id="bfNeckGo" type="button">Add your neck${b.sex === 'female' ? ' and hips' : ''}</button>`) + set;
 }
-$('bfBody').onclick = e => { if (e.target.closest('#bfStart, #bfSetBtn')) openBodyFat(); };
+/* v152: Add your neck. Kan couldn't find the neck box (it only shows while the Waist card's box is open), so this opens it on Today:
+   a waist already logged is opened for Edit, so the neck is saved with that same measurement */
+function bfGoNeck() {
+  showTab('today');
+  const f = $('zForm');
+  if (f.hidden) f.dataset.editing = '1';
+  renderWaist();
+  requestAnimationFrame(() => { $('waistCard').scrollIntoView({ behavior: 'smooth', block: 'center' }); replay(f, 'fade-in'); try { $('zNeck').focus({ preventScroll: true }); } catch (e) {} });
+}
+$('bfBody').onclick = e => { if (e.target.closest('#bfStart, #bfSetBtn')) openBodyFat(); else if (e.target.closest('#bfNeckGo')) { haptic(); bfGoNeck(); } };
 function openBodyFat() {
   const b = bfSet(), m = metric(), hIn = b?.h, ft = hIn ? Math.floor(Math.round(hIn) / 12) : '', inch = hIn ? Math.round(hIn) % 12 : '';
   let sex = b?.sex || '';

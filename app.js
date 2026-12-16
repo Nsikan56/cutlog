@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '152';
+const APP_V = '153';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -3640,7 +3640,7 @@ function renderRngNote() {
   let txt = '';
   const ei = day === t && easeInfo();   // v130
   if (day === t && T.pbDay) txt = T.pbDay.p.stop === shift(t, 1) ? `Your usual range, ${rng}, is back tomorrow.`
-    : `Your usual range is ${rng}. Today is ${kc(T.pbDay.eff)} lower while you pay back ${DAY_NAME(T.pbDay.p.d)}.`;
+    : `Your usual range is ${rng}. Today is ${kc(T.pbDay.eff)} lower while you pay back ${pbDate(T.pbDay.p.d)}.`;   // v153: "Wednesday" on a Wednesday read like today
   else if (ei) txt = ei.left === 1 ? `Easing in: ${ei.to} from ${pbDate(ei.next)}.` : `Easing in: next step ${pbDate(ei.next)} (${kc(ei.nextR.lo)}–${kc(ei.nextR.hi)}), reaching ${ei.to} on ${pbDate(ei.end)}.`;
   else if (day === t && rT?.since && rT.since >= shift(t, -(RNG_NOTE_DAYS - 1)) && S.targets.hist?.length) {
     const h = S.targets.hist[S.targets.hist.length - 1], was = `${kc(h.lo)}–${kc(h.hi)}`;
@@ -3926,13 +3926,21 @@ function renderTrends() {
     $('tChangeK').textContent = 'Change';
     $('tChange').textContent = inR.length >= 2 ? sgn(avgBetween(arr, shift(to, -6), to) - avgBetween(arr, inR[0].date, shift(inR[0].date, 6))) : '–';
   }
+  /* v153 (Kan, 16 Dec: "Does this make any sense?" with −0.2 a week next to −2.5 vs 7 days ago): each weight number says what it
+     compares. Vs 7 days ago is two 7-day averages; Change on 30/90 days is the first week's average vs the latest week's. */
+  const chS = $('tChangeS'); chS.textContent = 'weekly avgs'; chS.hidden = $('tChange').textContent === '–';   // short enough for one line in the tile at 375 px
   /* v71: the rate always looks back at least 14 days, so on the 7-day view say so (otherwise 7 and 30 days look identical for no reason) */
-  const src = $('tRateSrc'); src.hidden = rate == null || range >= RATE_MIN_DAYS;
-  if (!src.hidden) src.textContent = `Rate from the last ${RATE_MIN_DAYS} days of weigh-ins`;
+  const src = $('tRateSrc'); src.hidden = rate == null;   // v153: on every tab, with its own window
+  if (!src.hidden) src.textContent = `Rate from the last ${Math.max(range, RATE_MIN_DAYS)} days of weigh-ins`;
   $('tGoalK').textContent = T.goal ? `Reach ${fWs(T.goal)}` : 'Reach goal';
   const read = $('tRead'); read.className = 'status';
   const dir = mode() === 'lose' ? -1 : mode() === 'gain' ? 1 : 0;
   const reached = T.goal && now && ((dir < 0 && now <= T.goal) || (dir > 0 && now >= T.goal));
+  /* v153: on the 7-day tab the advice reads the last 30 days (2 weeks is easily skewed by a few days of water, as Kan's early-December
+     bump was: 14 days said −0.2 "slow, trim 200", 30 days said −0.6, a steady pace). The big number above stays the 14-day rate.
+     Falls back to the 14-day rate until there are enough weigh-ins for 30. */
+  const r30 = range < 30 ? trendRate(to, 30) : null, adv = r30 != null && fW(Math.abs(r30)) !== fW(Math.abs(rate ?? 0)) ? r30 : rate;
+  const over = adv !== rate ? 'Over the last 30 days: ' : '', cap = x => over ? x.charAt(0).toLowerCase() + x.slice(1) : x;
   /* v126: the goal date is the same on every tab (Kan, 23 Nov: "seeing a different reach goal date on the 30 days weight trend will be
      confusing"; 7 days said Dec 15, 30 days Dec 7, 90 days another). It always comes from your latest pace, the last 14 days of
      weigh-ins (the 7-day tab's rate), and says so under the date. The tabs still change the rate and the line above it. */
@@ -3951,19 +3959,19 @@ function renderTrends() {
   }
   else if (dir === 0) {
     $('tEta').textContent = T.goal ? 'At goal' : '–';
-    if (Math.abs(rate) <= 0.3) { read.className = 'status ok'; read.textContent = `Holding steady at ${rate > 0 ? '+' : rate < 0 ? '−' : ''}${fW(Math.abs(rate))} ${wU()} a week. Nicely maintained.`; }
-    else { read.className = 'status hi'; read.textContent = `${rate < 0 ? 'Losing' : 'Gaining'} ${fW(Math.abs(rate))} ${wU()} a week. ${rate < 0 ? 'Add' : 'Trim'} about 200 kcal a day to hold steady.`; }
+    if (Math.abs(adv) <= 0.3) { read.className = 'status ok'; read.textContent = over + cap(`Holding steady at ${adv > 0 ? '+' : adv < 0 ? '−' : ''}${fW(Math.abs(adv))} ${wU()} a week. Nicely maintained.`); }
+    else { read.className = 'status hi'; read.textContent = over + cap(`${adv < 0 ? 'Losing' : 'Gaining'} ${fW(Math.abs(adv))} ${wU()} a week. ${adv < 0 ? 'Add' : 'Trim'} about 200 kcal a day to hold steady.`); }
   } else {
-    const towards = dir * rate;      // positive = moving toward goal
+    const towards = dir * adv;       // positive = moving toward goal (v153: the 30-day rate on the 7-day tab)
     goalEta();                       // v126: from the last 14 days on every tab
     if (towards > 0.05) {
-      const r = Math.abs(rate), verb = dir < 0 ? 'Losing' : 'Gaining';
+      const r = Math.abs(adv), verb = dir < 0 ? 'Losing' : 'Gaining';
       const [slow, fast] = dir < 0 ? [0.5, 1.6] : [0.2, 0.8];
       const ate = recentIntake(), full = ate != null && (dir < 0 ? Math.round(ate) <= T.calLo : Math.round(ate) >= T.calHi);   // v76
-      if (r < slow && full) read.textContent = `${verb} ${fW(r)} ${wU()} a week, which is slow, but you're already eating about ${kc(ate)} kcal a day, ${dir < 0 ? 'at or under the low end' : 'at or over the top'} of your range. Give it another week of full logging before ${dir < 0 ? 'cutting further' : 'eating more'}.`;
-      else if (r < slow) read.textContent = `${verb} ${fW(r)} ${wU()} a week, which is slow. ${dir < 0 ? 'Trimming' : 'Adding'} about 200 kcal a day would speed it up.`;
-      else if (r <= fast) { read.className = 'status ok'; read.textContent = `${verb} ${fW(r)} ${wU()} a week, a steady pace${dir < 0 ? ' that protects your strength' : ' for lean gains'}.`; }
-      else { read.className = 'status hi'; read.textContent = `${verb} ${fW(r)} ${wU()} a week, on the fast side. ${dir < 0 ? 'Adding' : 'Trimming'} 200–300 kcal a day would ease the pace.`; }
+      if (r < slow && full) read.textContent = over + cap(`${verb} ${fW(r)} ${wU()} a week, which is slow, but you're already eating about ${kc(ate)} kcal a day, ${dir < 0 ? 'at or under the low end' : 'at or over the top'} of your range. Give it another week of full logging before ${dir < 0 ? 'cutting further' : 'eating more'}.`);
+      else if (r < slow) read.textContent = over + cap(`${verb} ${fW(r)} ${wU()} a week, which is slow. ${dir < 0 ? 'Trimming' : 'Adding'} about 200 kcal a day would speed it up.`);
+      else if (r <= fast) { read.className = 'status ok'; read.textContent = over + cap(`${verb} ${fW(r)} ${wU()} a week, a steady pace${dir < 0 ? ' that protects your strength' : ' for lean gains'}.`); }
+      else { read.className = 'status hi'; read.textContent = over + cap(`${verb} ${fW(r)} ${wU()} a week, on the fast side. ${dir < 0 ? 'Adding' : 'Trimming'} 200–300 kcal a day would ease the pace.`); }
     } else { read.className = 'status hi'; read.textContent = `Your weight isn't moving toward your goal over this range. Check that you're logging everything, and aim for the ${dir < 0 ? 'low' : 'high'} end of your calorie range.`; }
   }
   renderBurn(); renderMilestones(); safe(renderCheckin);
@@ -4711,6 +4719,7 @@ const GUIDE = [
     ${gTip('When your calories should change, a <b>Calorie check-in pop-up</b> asks you first, at most once a week. <b>Yes</b> updates your target; <b>Not now</b> leaves it.')}
     ${gMore('The goal date is the same on 7, 30 and 90 days: it always comes from your current pace, the last 14 days of weigh-ins.',
       'The weekly rate always uses at least 14 days of weigh-ins, because one week is mostly water. On the 7-day view, <b>Vs 7 days ago</b> compares the last 7 days\' average with the 7 days before (the weekly check-in compares whole Monday-to-Sunday weeks, so the two can differ).',
+      'On the 7-day view, the advice under the rate reads your <b>last 30 days</b>, so a few days of water don\'t tell you to eat less.',
       'A new calorie or protein target counts from the day you set it. Earlier days, the check-in and History keep the range you had then.',
       'The middle number is your <b>7-day average</b> on the 7-day view, and the average of every weigh-in in the range on 30 and 90 days (it says <b>Since</b> a date when your weigh-ins start later than that).',
       `Your real burn uses your trend line over the last 4 weeks, whichever tab you're on, minus your first 2 weeks. Steps are ${BURN_STEP} kcal; if your last 2 weeks differ, it shows <b>Medium</b>.`,
@@ -4920,8 +4929,11 @@ function renderWeek() {
   let v, s = `From ${w.done} day${w.done > 1 ? 's' : ''} logged, avg ${kc(w.avg)} kcal.`, line = '';
   if (w.m === 'gain') v = good ? `${kc(w.bank)} kcal above your minimum` : `${kc(-w.bank)} kcal short this week`;
   else v = good ? `${kc(w.bank)} kcal banked` : `${kc(-w.bank)} kcal over this week`;
-  if (live && w.m !== 'gain' && good && w.bank >= 100) { const x = kc(T.calHi + w.bank / w.left);
-    s += ` You can eat up to ${x} ${span} and stay on budget for the week.`; line = `Up to <b>${x}</b> ${short}`; }
+  if (live && w.m !== 'gain' && good && w.bank >= 100) { const x = kc(T.calHi + w.bank / w.left), add = kc(w.bank / w.left);
+    /* v153 (Kan, 16 Dec: the ring said 1,840–2,190 while this said "Up to 2,224 today", next to "Paying back"): say how the two
+       connect. The banked kcal are what earlier days came in under their own tops (pay-back days included), shared over the days left. */
+    s += ` That's today's top of ${kc(T.calHi)} plus ${add} of what you banked, so you can eat up to ${x} ${span} and stay on budget for the week.`;
+    line = `Up to <b>${x}</b> ${short} <span class="wk-plus">(${kc(T.calHi)} + ${add} banked)</span>`; }
   else if (live && w.m !== 'gain' && !good) { const aim = T.calHi + w.bank / w.left;
     if (aim >= T.calLo) { s += ` About ${kc(aim)} ${span} brings it back.`; line = `Aim for about <b>${kc(aim)}</b> ${short}`; }
     else { s += ' Aim for the low end of your range for the rest of the week.'; line = 'Low end of your range for the rest of the week'; } }
@@ -6709,6 +6721,9 @@ function lastWeek() {
     free: fi && { ...fi, kcal: fd ? fd.kcal : null, ok: fd ? !kcalOver(fd.kcal, fd.T) : null },   // v99
     wChange: wNow != null && wPrev != null ? wNow - wPrev : null };
 }
+/* v153 (Kan, 16 Dec): the check-in and Your real burn showed two buttons setting the same range one card apart. When the burn card
+   (drawn just before this in renderTrends) already offers that exact range, the check-in points to it instead. */
+function dupBurn(sug) { const b = $('useBurn'); return !!(b && !$('burnCard').hidden && b.textContent.trim() === `Use ${kc(sug.lo)}–${kc(sug.hi)} as my target`); }
 function renderCheckin() {
   const box = $('ciBody'); if (!box) return;
   const w = lastWeek(), T = S.targets, m = mode();
@@ -6731,13 +6746,13 @@ function renderCheckin() {
   let adj;
   if (sug && sug.src === 'burn' && (Math.abs(sug.lo - T.calLo) >= 100 || Math.abs(sug.hi - T.calHi) >= 100))
     adj = `<div class="ci-adj"><p class="hint">Your real burn now suggests <b>${kc(sug0.lo)}–${kc(sug0.hi)} kcal</b> for ${MODES[m]}. You're set to ${kc(T.calLo)}–${kc(T.calHi)}.${sug.capped ? (sug.rest < STEP_NEAR ? ` Going ${sug.lo > T.calLo ? 'up' : 'down'} ${BURN_STEP} kcal gets you within ${sug.rest} kcal of it, which is close enough.` : ` That's a big change, so ${sug.lo > T.calLo ? 'go up' : 'come down'} ${BURN_STEP} kcal first and check again next week.`) : ''}</p>${pbClash(sug.lo > T.calLo) ? `<p class="hint pb-clash" id="ciPb">${esc(pbClash(true).txt)}</p>` : ''}
-      <button class="btn ghost" id="ciUse">Update my targets to ${kc(sug.lo)}–${kc(sug.hi)}</button></div>`;
+      ${dupBurn(sug) ? `<p class="hint" id="ciBurnHint">Tap <b>Use ${kc(sug.lo)}–${kc(sug.hi)} as my target</b> in the Your real burn card.</p>` : `<button class="btn ghost" id="ciUse">Update my targets to ${kc(sug.lo)}–${kc(sug.hi)}</button>`}</div>`;
   else if (sug && sug.src === 'burn') adj = '<p class="hint">Your targets still match your real burn. Nothing to change.</p>';
   else adj = '<p class="hint">After about 4 weeks of logging and weighing in, your check-in can suggest target changes from your real burn.</p>';
   box.innerHTML = `<div class="ci-grid">
       <div><span class="v">${kc(w.avgK)}</span><span class="k">avg kcal</span></div>
       <div><span class="v">${Math.round(w.avgP)}g</span><span class="k">avg protein</span></div>
-      <div><span class="v">${wTxt}</span><span class="k">weight (${wU()}) vs week before</span></div>
+      <div><span class="v">${wTxt}</span><span class="k">avg (${wU()}) vs week before</span></div>
       <div><span class="v">${good}/${w.n}</span><span class="k">${cut ? 'days on target' : 'days in range'}</span></div>
       <div><span class="v">${w.proHit}/${w.n}</span><span class="k">protein days</span></div>
       <div><span class="v">${w.n}/7</span><span class="k">days logged</span></div>
@@ -7187,6 +7202,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 153, d: '2026-12-16', items: ['Trends: each weight number now says what it covers. The rate shows its window on every tab, Vs 7 days ago and Change say they compare weekly averages, and the goal date says it uses your 14-day pace.', 'The 7-day tab\'s advice under the rate now reads your last 30 days, so a few days of water weight no longer tell you to cut calories.', 'Today: "Up to" in This week now shows how it adds up (today\'s top plus your share of what you banked), and a pay-back names the date it\'s for.', 'The weekly check-in no longer repeats Your real burn\'s target button right above it.'] },
   { v: 152, d: '2026-12-16', items: ['Body fat card: a waist-only reading now has an Add your neck button that opens the neck box on Today for you, so the Navy method takes one tap to find. The card\'s text, chart and notes have proper space between them, and before the first reading it shows the tiles it will fill in.'] },
   { v: 151, d: '2026-12-15', items: ['Body fat: turn it on from the Body fat card in Trends (it asks for your height once). Measure your neck with your waist every two weeks and Cut Log works out your body fat % with the US Navy tape method, plus your fat and lean weight, so you can see how much of what you lose is fat. No neck measurement? It falls back to a waist-only estimate and says so.'] },
   { v: 150, d: '2026-12-15', items: ['New foods go in the right meal by your own Meal times (off days included), and When you eat counts "done eating" by your latest meal time instead of a fixed 8 pm.', 'When you eat shows how the scale moves after higher-carb days compared with lower-carb ones, once there are about two weeks of daily weigh-ins and carb data. It\'s water, not fat.', 'On very narrow phones, the burn card\'s "kcal" no longer pokes past its tile.'] },

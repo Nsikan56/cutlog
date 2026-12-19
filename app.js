@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '153';
+const APP_V = '154';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -1971,6 +1971,85 @@ function listHtml(items) {
   return items.map((it, i) => `<button class="item" data-i="${i}"><span class="nm">${isPinned(it.f.cookOf || it.f.id) ? '<i class="pin-dot" aria-label="Pinned">★</i>' : ''}${esc(it.f.name)}${it.f.brand ? `<small>${esc(it.f.brand)}</small>` : ''}${ppBadge(it.f)}${avBadge(it.f)}</span>
     ${nsBadge(it.f)}<span class="meta">${esc(it.meta || (it.f.kcal100 != null ? Math.round(it.f.kcal100) + ' kcal/100g' : Math.round(it.f.kcalServ) + ' kcal/serv'))}</span></button>`).join('');
 }
+/* =================== v154: SEARCH PACKAGED FOODS ONLINE, BY BRAND =================== */
+/* Kan, 18 Dec 2026: "When searching packaged foods online we should also have the option to search by brand. I'm trying to search
+   for the Classico Tomato and Basil pasta sauce but it won't come up." Two things were wrong:
+   1. Open Food Facts now blocks anonymous name searches (cgi/search.pl and /api/v2/search answer a "Page accessible to users with an
+      Open Food Facts account" page after a few searches, which a web page can't read), so the app said "Couldn't reach the food
+      database". Barcode lookups (/api/v2/product) still work.
+   2. That old search only matched product names, and Classico's jars are named "Tomato & Basil Pasta Sauce", with the brand apart.
+   Now: Open Food Facts' own newer search (search.openfoodfacts.org, free, no key), which can filter by brand (brands:"xx:classico").
+   An optional Brand box sits under the search box. With no brand typed, the first word (and the first two) are also tried as a brand,
+   so "Classico tomato and basil pasta sauce" finds it on its own. Brand chips under the results narrow a search to one brand.
+   Words like "and" and "&" are dropped (the new search needs every word in the name). If the new search finds nothing or can't be
+   reached, the old one is still tried. A result only has part of the record, so tapping one fetches the whole product by its barcode
+   (per-serving numbers, allergens, the brand as written), and uses the search result if that fails. */
+const OFF_SEARCH = 'https://search.openfoodfacts.org/search';
+const OS_FIELDS = 'code,' + OFF_FIELDS;
+const OS_STOP = new Set(['and', 'the', 'with', 'of', 'a', 'de', 'et', 'la', 'le', 'les', 'du', 'des', 'au', 'aux', 'avec']);
+const OSRUN = { n: 0 };
+/* Open Food Facts keeps a brand as a tag: lower case, accents off, anything else becomes a hyphen ("New World Pasta" → new-world-pasta) */
+const brandSlug = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+/* the words to search for: no search symbols, no little words like "and" */
+const osWords = q => String(q || '').toLowerCase().replace(/[+\-!(){}\[\]^"~*?:\\/&|<>=,.;]/g, ' ').split(/\s+/).filter(w => w && !OS_STOP.has(w));
+/* "xx:new-world-pasta-company" → "New World Pasta Company" (only used when Open Food Facts doesn't send the brand as written) */
+const osBrandName = t => String(t || '').replace(/^[a-z]{2}:/, '').replace(/-/g, ' ').trim().replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase());
+function osQueries(q, brand) {
+  const w = osWords(q), out = [];
+  if (brand) { const b = brandSlug(brand); if (b) out.push({ q: [`brands:"xx:${b}"`, ...w].join(' '), brand: true }); return out; }
+  if (w.length >= 3) out.push({ q: [`brands:"xx:${brandSlug(w[0] + ' ' + w[1])}"`, ...w.slice(2)].join(' '), brand: true });   // "great value …", "kirkland signature …"
+  if (w.length >= 1 && brandSlug(w[0])) out.push({ q: [`brands:"xx:${brandSlug(w[0])}"`, ...w.slice(1)].join(' '), brand: true });   // "classico …"
+  if (w.length) out.push({ q: w.join(' ') });
+  return out;
+}
+async function osFetch(query) {
+  const url = `${OFF_SEARCH}?q=${encodeURIComponent(query)}&langs=en,fr&page_size=24&fields=${OS_FIELDS}`;
+  const res = await fetch(url); if (!res.ok) throw new Error('search ' + res.status);
+  const j = await res.json(); if (j.errors?.length) throw new Error('search error');
+  return (j.hits || []).map(p => { const f = offToFood({ ...p, brands: Array.isArray(p.brands) ? p.brands.map(osBrandName).join(', ') : p.brands }, p.code); return f; }).filter(Boolean);
+}
+async function offSearch(q, brand) {
+  const qs = osQueries(q, brand); let failed = 0, foods = [];
+  const add = list => list.forEach(f => { if (!foods.some(x => x.barcode === f.barcode)) foods.push(f); });
+  const res = await Promise.allSettled(qs.map(x => osFetch(x.q)));
+  res.forEach(r => { if (r.status === 'fulfilled') add(r.value); else failed++; });
+  if (!foods.length && qs.length && failed < qs.length) {   // nothing with every word: try again with the first three
+    const w = osWords(q);
+    if (w.length > 3) { const r2 = await Promise.allSettled(osQueries(w.slice(0, 3).join(' '), brand).map(x => osFetch(x.q))); r2.forEach(r => { if (r.status === 'fulfilled') add(r.value); }); }
+  }
+  if (foods.length) return { foods: foods.slice(0, 30) };
+  try {   // the old search (blocked for most people since Dec 2026, but it may still answer)
+    const terms = [brand, q].filter(Boolean).join(' ');
+    const url = `${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(terms)}&search_simple=1&action=process&json=1&page_size=20&fields=code,${OFF_FIELDS}`;
+    const res2 = await fetch(url); if (!res2.ok) throw new Error('old search ' + res2.status);
+    const j = await res2.json();
+    add((j.products || []).map(p => offToFood(p, p.code)).filter(Boolean));
+    if (brand) { const b = brandSlug(brand); const m = foods.filter(f => brandSlug(f.brand).includes(b)); if (m.length) foods = m; }
+    return { foods: foods.slice(0, 30) };
+  } catch (e) { return failed && failed === qs.length ? { foods: [], failed: true } : { foods: [] }; }
+}
+/* the whole product by its barcode, for a search result (null if it can't be had in about 4 seconds) */
+async function offFull(f) {
+  if (!f?.barcode) return null;
+  const saved = S.foods.find(x => x.barcode === f.barcode); if (saved) return saved;
+  try {
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), 4000);
+    const res = await fetch(`${OFF}/api/v2/product/${f.barcode}.json?fields=${OFF_FIELDS}`, ctl ? { signal: ctl.signal } : {}); clearTimeout(tm);
+    if (!res.ok) return null;
+    const j = await res.json(); if (j.status !== 1 || !j.product) return null;
+    const g = offToFood(j.product, f.barcode); if (!g) return null;
+    if (!g.brand) g.brand = f.brand;
+    return g;
+  } catch (e) { return null; }
+}
+/* brand chips over online results: the brands found, most results first (only when no brand was typed and there's a choice) */
+function osBrandChips(foods, brand) {
+  if (brand) return '';
+  const n = new Map(); foods.forEach(f => { const b = (f.brand || '').trim(); if (b) n.set(b, (n.get(b) || 0) + 1); });
+  const top = [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6); if (top.length < 2) return '';
+  return `<div class="q-brands"><span class="usual-k">Brand</span><div class="chips" id="qBrands" role="group" aria-label="Show only one brand">${top.map(([b]) =>
+    `<button type="button" class="chip" data-brand="${esc(b)}">${esc(b)}</button>`).join('')}</div></div>`;
+}
 function openSearch(st) {   // v141: st = what the search showed when a food was opened (Back from How much? brings it back)
   if (!st || st.q == null) st = null;
   if (!st?.sel || pick) { MSEL.on = false; MSEL.list = []; }   // v142: a fresh search starts with nothing ticked
@@ -1981,6 +2060,7 @@ function openSearch(st) {   // v141: st = what the search showed when a food was
     ${pick ? '' : '<div class="q-sel" id="qSelRow"><span id="qSelN" aria-live="polite"></span><button type="button" class="pl-btn" id="qSel" aria-pressed="false">Select several</button></div>'}
     <div class="list" id="results"></div>
     ${pick ? '' : '<button class="btn sel-go" id="qSelGo" type="button" hidden></button>'}
+    <input id="qBrand" type="search" placeholder="Brand (optional): Classico, Kirkland…" aria-label="Brand, for searching packaged foods online" autocomplete="off" hidden>
     <button class="btn ghost" id="online" hidden>Search packaged foods online</button>
     <button class="btn ghost" id="custom">Enter a food by hand</button>
     ${pick ? '' : '<button class="btn ghost" id="quick">Quick add: just calories and protein</button>'}`);
@@ -1999,7 +2079,7 @@ function openSearch(st) {   // v141: st = what the search showed when a food was
       const rh = rItems.length ? '<h3>Recent</h3>' + listHtml(rItems).replace(/data-i="(\d+)"/g, (m, i) => `data-i="${+i + pItems.length}"`) : '';
       if (items.length) $('results').innerHTML = ph + rh;
       else { items = BUILTIN_FOODS.slice(0, 10).map(f => ({ f })); $('results').innerHTML = '<h3>Common foods</h3>' + listHtml(items); }
-      $('online').hidden = true;
+      $('online').hidden = true; $('qBrand').hidden = true;
     } else {
       const words = q.split(/\s+/);
       const match = f => words.every(w => (f.name + ' ' + (f.brand || '') + ' ' + (f.alias || '')).toLowerCase().includes(w));
@@ -2007,34 +2087,46 @@ function openSearch(st) {   // v141: st = what the search showed when a food was
       const rank = f => { const n = f.name.toLowerCase(); return n.startsWith(q) ? 0 : n.split(/[^a-z0-9%]+/).some(w => w.startsWith(words[0])) ? 1 : n.includes(words[0]) ? 2 : 3; };
       items = [...S.foods.filter(match), ...BUILTIN_FOODS.filter(match)].map((f, i) => ({ f, r: rank(f), i }))
         .sort((a, b) => (isPinned(b.f.id) - isPinned(a.f.id)) || a.r - b.r || a.i - b.i).slice(0, 30).map(x => ({ f: x.f }));   // v66: pinned first
-      $('results').innerHTML = items.length ? listHtml(items) : '<p class="empty">No match in your foods. Try searching online.</p>';
-      $('online').hidden = false;
+      $('results').innerHTML = items.length ? listHtml(items) : '<p class="empty">No match in your foods. Try searching online (add the brand if you know it).</p>';
+      $('online').hidden = false; $('qBrand').hidden = false;
     }
     paint();
   };
   const paint = () => { $('results')._items = items; selMark(); };   // v142: ticks for Select several
-  $('results').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const it = items[+b.dataset.i];
+  $('results').onclick = async e => {
+    const bc = e.target.closest('[data-brand]');   // v154: a brand chip under online results
+    if (bc) { haptic(); $('qBrand').value = bc.dataset.brand; $('online').click(); return; }
+    const b = e.target.closest('[data-i]'); if (!b) return; let it = items[+b.dataset.i];
+    if (it.online && !(MSEL.on && !pick)) {   // v154: a search result has only part of the record (no per-serving numbers or allergens): fetch the whole product
+      if (b.getAttribute('aria-busy') === 'true') return;
+      b.setAttribute('aria-busy', 'true'); const full = await offFull(it.f); b.removeAttribute('aria-busy');
+      if (!SH.open || !$('results') || items[+b.dataset.i] !== it) return;   // closed or searched again while it loaded
+      if (full) { it = { ...it, f: full }; items[+b.dataset.i] = it; }
+    }
     if (MSEL.on && !pick) { selToggle(it); return; }   // v142: Select several
-    const was = { q: $('q').value, items, html: $('results').innerHTML, onl: !$('online').hidden, top: sheetBody.scrollTop };
+    const was = { q: $('q').value, brand: $('qBrand').value, items, html: $('results').innerHTML, onl: !$('online').hidden, top: sheetBody.scrollTop };
     openAmount(it.f, it.preset, { back: { label: 'Back to search', fn: () => openSearch(was) } }); };
   $('q').oninput = () => { holdSheetHeight(); show(); };
-  if (st) { $('q').value = st.q; items = st.items; $('results').innerHTML = st.html; $('online').hidden = !st.onl; paint(); requestAnimationFrame(() => { sheetBody.scrollTop = st.top; }); }
+  if (st) { $('q').value = st.q; $('qBrand').value = st.brand || ''; items = st.items; $('results').innerHTML = st.html; $('online').hidden = $('qBrand').hidden = !st.onl; paint(); requestAnimationFrame(() => { sheetBody.scrollTop = st.top; }); }
   else show();
   if ($('qSel')) {   // v142: tick several foods, check the amounts, add them together
     $('qSel').onclick = () => { MSEL.on = !MSEL.on; if (!MSEL.on) MSEL.list = []; haptic(); selMark(); };
-    $('qSelGo').onclick = () => { haptic(); const was = { q: $('q').value, items, html: $('results').innerHTML, onl: !$('online').hidden, top: sheetBody.scrollTop, sel: true }; openSelReview(() => openSearch(was)); };
+    $('qSelGo').onclick = () => { haptic(); const was = { q: $('q').value, brand: $('qBrand').value, items, html: $('results').innerHTML, onl: !$('online').hidden, top: sheetBody.scrollTop, sel: true }; openSelReview(() => openSearch(was)); };
   }
   $('online').onclick = async () => {
-    const q = $('q').value.trim(); if (!q) return;
+    const q = $('q').value.trim(), brand = $('qBrand').value.trim(); if (!q && !brand) return;
     holdSheetHeight();
-    $('results').innerHTML = '<div class="loading"><div class="spinner"></div>Searching Open Food Facts…</div>';
-    try {
-      const url = `${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&fields=code,product_name,brands,nutriments,serving_quantity,serving_size,nutriscore_grade,serving_quantity_unit,categories_tags,allergens_tags,traces_tags,ingredients_analysis_tags,labels_tags`;
-      const j = await (await fetch(url)).json();
-      items = (j.products || []).map(p => offToFood(p, p.code)).filter(Boolean).map(f => ({ f }));
-      $('results').innerHTML = items.length ? listHtml(items) : '<p class="empty">Nothing found online. Try fewer words or a brand name.</p>'; paint();
-    } catch (e) { $('results').innerHTML = "<p class=\"empty\">Couldn't reach the food database. Check your connection.</p>"; }
+    const run = OSRUN.n = OSRUN.n + 1;
+    $('results').innerHTML = `<div class="loading"><div class="spinner"></div>Searching Open Food Facts${brand ? ' for ' + esc(brand) : ''}…</div>`;
+    const r = await offSearch(q, brand);
+    if (run !== OSRUN.n || !SH.open || !$('results')) return;   // a newer search, or the panel closed
+    if (r.failed) { items = []; $('results').innerHTML = "<p class=\"empty\">Couldn't reach the food database. Check your connection.</p>"; paint(); return; }
+    items = r.foods.map(f => ({ f, online: true }));
+    $('results').innerHTML = items.length ? osBrandChips(r.foods, brand) + listHtml(items)
+      : `<p class="empty">${brand ? `Nothing found online for ${esc(brand)}. Check the brand's spelling, or try fewer words.` : 'Nothing found online. Try fewer words, or put the brand in the Brand box.'}</p>`;
+    paint();
   };
+  $('qBrand').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('qBrand').blur(); $('online').click(); } };
   if ($('quick')) $('quick').onclick = () => openQuick(items.length ? '' : $('q').value.trim());   // carry the text over only if nothing matched
   $('custom').onclick = () => { const typed = $('q').value.trim(); openSheet('Enter a food', '<div id="labelOut"></div>'); labelForm($('labelOut'), {}, '', null, typed); };
 }
@@ -4648,6 +4740,7 @@ const GUIDE = [
       '<b>Press and hold</b> a food on Today for quick actions: move it to another meal, duplicate it, copy it to tomorrow\'s plan, pin it, or see its nutrition label.',
       'Having a few things at once? In Search, tap <b>Select several</b>, tick the foods, check the amounts, and add them together.',
       'Tap the <b>★</b> on a food to pin it: it stays at the top of search.',
+      'Pack not with you? Search it, put the brand in the <b>Brand</b> box (Classico, Kirkland…) and tap <b>Search packaged foods online</b>.',
       'Search shows <b>protein per 100 kcal</b> for each food: how much protein you get for the calories. Green means a lean, high-protein pick.',
       'Packaged foods may show a <b>Nutri-Score</b> letter, from A (most nutritious) to E (least).',
       'If a food\'s numbers look wrong, tap <b>Numbers look wrong? Fix them</b>. Food you already logged keeps the old numbers until you tap <b>Recount</b>, so past days never change by surprise.',
@@ -7202,6 +7295,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 154, d: '2026-12-18', items: ['Search packaged foods online works again, and now searches by brand. Open Food Facts started blocking the old search, so Cut Log uses their newer one. Type the food, and put the brand in the new Brand box (Classico, Kirkland…) to see only that brand\'s products. Typing the brand first in the search box works too, like "Classico tomato basil", and brand chips over the results narrow it to one brand.'] },
   { v: 153, d: '2026-12-16', items: ['Trends: each weight number now says what it covers. The rate shows its window on every tab, Vs 7 days ago and Change say they compare weekly averages, and the goal date says it uses your 14-day pace.', 'The 7-day tab\'s advice under the rate now reads your last 30 days, so a few days of water weight no longer tell you to cut calories.', 'Today: "Up to" in This week now shows how it adds up (today\'s top plus your share of what you banked), and a pay-back names the date it\'s for.', 'The weekly check-in no longer repeats Your real burn\'s target button right above it.'] },
   { v: 152, d: '2026-12-16', items: ['Body fat card: a waist-only reading now has an Add your neck button that opens the neck box on Today for you, so the Navy method takes one tap to find. The card\'s text, chart and notes have proper space between them, and before the first reading it shows the tiles it will fill in.'] },
   { v: 151, d: '2026-12-15', items: ['Body fat: turn it on from the Body fat card in Trends (it asks for your height once). Measure your neck with your waist every two weeks and Cut Log works out your body fat % with the US Navy tape method, plus your fat and lean weight, so you can see how much of what you lose is fat. No neck measurement? It falls back to a waist-only estimate and says so.'] },

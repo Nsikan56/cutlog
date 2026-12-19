@@ -820,6 +820,11 @@ details.shut>:not(summary){opacity:0;transform:translateY(-4px);transition:opaci
 :root[data-accent="teal"][data-theme="dark"]{--protein:#8FE36B;--protein-soft:#1F3318}
 :root[data-theme="dark"]{--danger:#FF6B6B;--danger-soft:#3A1A1C}
 
+/* v154: online search by brand: the Brand box under the search box, and brand chips over online results */
+.q-brands{display:flex;align-items:center;gap:8px;min-width:0;margin-bottom:6px}
+.q-brands .chips{flex:1;min-width:0}
+.q-brands .chip{padding:7px 12px;font-size:13px}
+.item[aria-busy="true"]{opacity:.55}
 /* v151: body fat. The neck (and hips) box under the waist box while measuring; the Trends card. Theme tokens only. */
 .zbf{display:flex;flex-direction:column;gap:8px;margin-top:-4px}
 .bf-tiles .v{font-size:clamp(21px,7vw,28px);white-space:nowrap}

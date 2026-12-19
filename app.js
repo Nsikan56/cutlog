@@ -2,7 +2,7 @@
    Data is saved on the phone first (works offline), then synced to Firebase when signed in. */
 'use strict';
 /* The page and this script must come from the same update; if a cached copy is mixed in, reload once */
-const APP_V = '154';
+const APP_V = '155';
 (() => {
   const htmlV = document.querySelector('meta[name="app-v"]')?.content;
   if (htmlV && htmlV !== APP_V) {
@@ -4770,12 +4770,12 @@ const GUIDE = [
       'Subway subs and salads are counted without sauce or cheese. Pick yours on How much? (a salad gets a double portion of sauce, like Subway does).',
       '<b>Your recap</b> is a card of your week, month or year to share in Messages, WhatsApp or Instagram. Choose whether it shows your actual weights or only the change. It shows up on Today at the start of each month.')}`, 'i-today', 'Rings, What fits, This week'],
   ['Plan my day', `<p class="g-lead">Builds a day of meals from what you actually eat, aiming for your calories and protein. It\'s under the logging buttons once you\'ve logged a few days.</p>
-    ${gStep('Pick <b>Today</b> or <b>Tomorrow</b>.',
+    ${gStep('Pick a day at the top: today or any day this week.',
       'Tap <b>Log</b> on a meal when you eat it.',
       'Tap a food to change it, or its <b>×</b> to take it out. Don\'t like the plan? Tap <b>Shuffle</b>.',
       'Already know a meal? Tap <b>Add food</b> under it. A meal you change is <b>locked</b>, and the rest is planned around it.')}
     ${gTip('Not sure what dinner will be? Tap <b>Decide later</b>. Room is kept for it, and you log it when you know.')}
-    ${gMore('Tap <b>Lock</b> beside a meal\'s name to keep it as it is when you Shuffle. <b>Locked</b> means it stays; tap it to let it change again.', 'Signed in, your plan is the same on your phone and laptop: change it on one and the other follows.',
+    ${gMore('Tap <b>Lock</b> beside a meal\'s name to keep it as it is when you Shuffle. <b>Locked</b> means it stays; tap it to let it change again.', 'Signed in, your plan is the same on your phone and laptop: change it on one and the other follows.', 'Tap <b>Plan days</b> to plan several days at once: <b>Mix it up</b> makes a different plan for each, <b>Copy a day</b> repeats one (handy for meal prep).',
       'On Today, a food you tap also has <b>Log just this now</b>, to log only that food.',
       'The <b>rings</b> show the plan against your targets, with its <b>carbs and fat</b> under them. Each meal shows its carbs (C).', 'It follows your <b>Meal times</b> (You → Meal times). In the hour before your latest meal it keeps what\'s left light, so it doesn\'t hurt your sleep.',
       'A planned meal that\'s past its time shows as <b>Late</b> until you log it or skip it.',
@@ -6539,7 +6539,7 @@ function openPlan(tab) {
     const dk = e.target.closest('[data-pdk]'), sk = e.target.closest('[data-psk]');
     if (dk) { const d = planDay(), k = dk.dataset.pdk; if (k === dayKind(d)) return; haptic();      // v102: work day / off day for this date
       setDayKind(d, k); if (d === todayIso() && !planCtx(d).closed) makePlan(planCtx(d)); alertsKick();
-      renderPlan(); renderPlanBtn(); toast(`${d === todayIso() ? 'Today' : 'Tomorrow'}: ${k === 'off' ? 'off day' : 'work day'}`); return; }
+      renderPlan(); renderPlanBtn(); toast(`${planDayName(d)}: ${k === 'off' ? 'off day' : 'work day'}`); return; }
     if (sk) { haptic(); const s = sk.dataset.psk, d = todayIso(); let was;      // v102: not having that late meal after all
       planEdit(d, p => { was = p.items; p.items = p.items.filter(x => x.slot !== s); });
       makePlan(planCtx(d)); renderPlan(); renderPlanBtn();
@@ -6547,6 +6547,8 @@ function openPlan(tab) {
     if (un) { haptic(); const d = todayIso(), r = unlogEntry(un.dataset.pu, d); if (!r) return;   // v95: logged by mistake? take it back out
       toast(`Removed from ${slotLabel(slotOf(r.gone)).toLowerCase()}`, { label: 'Undo', fn: () => { (S.log[d] ||= []).splice(r.i, 0, r.gone); touchDay(d); renderTotals(); renderRows(); if (SH.open && $('sheetTitle').textContent === 'Plan my day') renderPlan(); } }); return; }
     if (t && !t.disabled) { PL.tab = t.dataset.pt; haptic(); renderPlan(); return; }
+    if (e.target.closest('#plDays')) { haptic(); openPlanDays('mix'); return; }   // v155
+    if (e.target.closest('#plCopy')) { haptic(); openPlanDays('copy', planDay()); return; }
     if (e.target.closest('#plShuffle') || e.target.closest('#plRedo')) { haptic(); const d = planDay(); makePlan(planCtx(d), planStore().plans?.[d]?.sig); renderPlan(); replay($('plWrap'), 'fade-in'); return; }
     if (lg) { logPlanSlot(lg.dataset.pl); return; }
     if (lt) { haptic(); const s = lt.dataset.plt, d = planDay();      // v90: leave this meal for later, keep room for it
@@ -6564,7 +6566,125 @@ function openPlan(tab) {
     if (it) { const d = planDay(), i = +it.dataset.pi, x = planStore().plans?.[d]?.items[i]; if (x) { haptic(); planItemEdit(d, i, x); } }   // v112: change it in the plan (Tomorrow too)
   };
 }
-const planDay = () => PL.tab === 'today' ? todayIso() : shift(todayIso(), 1);
+/* v155 (Kan, 18-19 Dec 2026: "add the ability to not just plan your next day but a week, like plan your new week or a select set of
+   days"): PL.tab is 'today', 'tomorrow' or, for the 5 days after that, the date itself (YYYY-MM-DD). A date that has become today (the app
+   left open overnight) or has passed reads as today. Plans were already kept per date, so nothing about saved plans changes. */
+const PLAN_AHEAD = 7;
+const planDates = () => Array.from({ length: PLAN_AHEAD }, (_, i) => shift(todayIso(), i));
+const planTabOf = d => { const n = daysBetween(todayIso(), d); return n <= 0 ? 'today' : n === 1 ? 'tomorrow' : d; };
+function planDay() {
+  const t = todayIso(), x = PL.tab;
+  if (x === 'tomorrow') return shift(t, 1);
+  if (!/^\d{4}-\d\d-\d\d$/.test(x || '') || x <= t) return t;
+  return x > shift(t, PLAN_AHEAD - 1) ? shift(t, PLAN_AHEAD - 1) : x;
+}
+const planDayName = d => { const n = daysBetween(todayIso(), d); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : shortDate(d); };
+/* what a day's plan comes to (today: what's logged plus what's planned for the meals not logged yet). null: no plan for that day */
+function planDayTot(d) {
+  const p = planStore().plans?.[d]; if (!p) return null;
+  let es = [], done = [];
+  if (d === todayIso()) { es = entriesFor(d); done = SLOTS.map(s => s[0]).filter(s => es.some(e => slotOf(e) === s)); }
+  const its = (p.items || []).filter(x => !done.includes(x.slot));
+  if (!its.length && !es.length) return null;
+  return [...its.map(planVal), ...es].reduce((a, v) => ({ kcal: a.kcal + v.kcal, pro: a.pro + v.pro }), { kcal: 0, pro: 0 });
+}
+/* the 7 days as a row of cells: weekday, date, and what the plan comes to. Used for the day picker and in Plan days. */
+function planStripHtml(id, cls, pressed, dis) {
+  return `<div class="pl-strip${cls ? ' ' + cls : ''}" id="${id}" role="group" aria-label="Which day">` + planDates().map((d, i) => {
+    const v = planDayTot(d), T = dayTf(d), ok = v && Math.round(v.kcal) >= T.calLo && Math.round(v.kcal) <= T.calHi;
+    const name = planDayName(d), off = dis && dis(d);
+    return `<button type="button" data-pt="${planTabOf(d)}" data-pd="${d}" aria-pressed="${pressed(d)}"${off ? ' disabled' : ''} class="${v ? 'has' : ''}${ok ? ' ok' : ''}" aria-label="${esc(i > 1 ? DAY_NAME(d) + ', ' + shortDate(d) : name + ', ' + shortDate(d))}${v ? `, ${kc(v.kcal)} kcal planned` : ', nothing planned yet'}">`
+      + `<i>${i ? esc(DAY_SHORT(d)) : 'Today'}</i><b>${parseIso(d).getDate()}</b><em>${v ? kc(v.kcal) : '–'}</em></button>`;
+  }).join('') + '</div>';
+}
+/* under the day picker: which day this is, Plan days, and the week's average once 2 or more days are planned */
+function planWeekHtml(d) {
+  const ds = planDates().filter(x => planDayTot(x)), tots = ds.map(planDayTot);
+  let wk = '';
+  if (ds.length >= 2) {
+    const n = ds.length, k = tots.reduce((a, v) => a + v.kcal, 0) / n, p = tots.reduce((a, v) => a + v.pro, 0) / n;
+    const Ts = ds.map(dayTf), lo = Ts.reduce((a, T) => a + T.calLo, 0) / n, hi = Ts.reduce((a, T) => a + T.calHi, 0) / n, pt = Ts.reduce((a, T) => a + T.protein, 0) / n;
+    const good = Math.round(k) >= Math.round(lo) && Math.round(k) <= Math.round(hi) && Math.round(p) >= Math.round(pt);
+    wk = `<p class="hint pl-wk" id="plWeek">${n} days planned · average <b>${kc(k)} kcal</b> and <b>${fmtG(p)}g protein</b> a day${good ? ' <span class="pl-wok">in range ✓</span>' : ''}</p>`;
+  }
+  const sub = daysBetween(todayIso(), d) <= 1 ? shortDate(d) : '';
+  return `<div class="pl-dh"><span class="pl-dn" id="plDayH">${esc(planDayName(d))}${sub ? ` <small>${esc(sub)}</small>` : ''}</span><button type="button" class="pl-btn" id="plDays">${icon('i-plan')}Plan days</button></div>${wk}`;
+}
+/* Plan days: pick days, then Mix it up (a fresh plan for each, varied day to day) or Copy a day (the same meals on each, locked) */
+const PD = { how: 'mix', src: null, sel: null };
+function openPlanDays(how, src) {
+  const t = todayIso(), dates = planDates(), closed = planCtx(t).closed;
+  const hasItems = d => !!planStore().plans?.[d]?.items?.length;
+  PD.how = how || 'mix'; PD.src = src && hasItems(src) ? src : dates.find(hasItems) || null;
+  PD.sel = new Set(PD.how === 'mix' ? dates.filter(d => !(d === t && closed) && !planStore().plans?.[d]) : []);
+  if (PD.how === 'mix' && !PD.sel.size) dates.slice(1).forEach(d => PD.sel.add(d));
+  const was = PL.tab; openSheet('Plan days', '<div id="pdWrap"></div>');
+  const draw = () => {
+    const box = $('pdWrap'); if (!box) return;
+    const cp = PD.how === 'copy', dis = d => (d === t && closed) || (cp && d === PD.src);
+    [...PD.sel].forEach(d => { if (dis(d)) PD.sel.delete(d); });
+    const srcs = dates.filter(hasItems), n = PD.sel.size, word = n === 1 ? 'day' : 'days';
+    box.innerHTML = `<p class="hint">Pick the days, then how to fill them.</p>`
+      + `<div class="ob-label">Days</div>` + planStripHtml('pdDays', 'pd-days', d => PD.sel.has(d), dis)
+      + `<div class="pd-quick"><button type="button" class="linkbtn" id="pdAll">All days</button><button type="button" class="linkbtn" id="pdNone">None</button></div>`
+      + `<div class="ob-label">How</div><div class="seg2" id="pdHow" role="group" aria-label="How to fill them"><button type="button" data-v="mix" aria-pressed="${!cp}">Mix it up</button><button type="button" data-v="copy" aria-pressed="${cp}">Copy a day</button></div>`
+      + `<p class="hint" id="pdHowT">${cp ? 'Puts the same meals on each day you pick, in place of what’s planned there. They’re locked, so Shuffle leaves them alone. Handy for meal prep.'
+        : 'Builds a different plan for each day from what you eat, changing things up from one day to the next. Meals you’ve locked stay as they are.'}</p>`
+      + (cp ? `<div class="ob-label">Copy from</div>` + (srcs.length ? `<div class="chips wrap" id="pdSrc">${srcs.map(d => `<button type="button" class="chip" data-ps="${d}" aria-pressed="${d === PD.src}">${esc(planDayName(d))}</button>`).join('')}</div>`
+        : '<p class="hint" id="pdNoSrc">No day has a plan to copy yet. Plan one first, or use Mix it up.</p>') : '')
+      + `<button class="btn" id="pdGo" type="button"${!n || (cp && !PD.src) ? ' disabled' : ''}>${!n ? 'Pick at least one day' : cp ? `Copy to ${n} ${word}` : `Plan ${n} ${word}`}</button>`
+      + `<button class="btn ghost" id="pdBack" type="button">Back to Plan my day</button>`;
+  };
+  draw();
+  sheetBody.onclick = e => {
+    const c = e.target.closest('#pdDays [data-pd]'), hw = e.target.closest('#pdHow [data-v]'), sc = e.target.closest('[data-ps]');
+    if (c && !c.disabled) { const d = c.dataset.pd; haptic(); PD.sel.has(d) ? PD.sel.delete(d) : PD.sel.add(d); draw(); return; }
+    if (hw && hw.dataset.v !== PD.how) { haptic(); PD.how = hw.dataset.v; if (PD.how === 'copy') PD.sel.clear(); draw(); return; }
+    if (sc) { haptic(); PD.src = sc.dataset.ps; draw(); return; }
+    if (e.target.closest('#pdAll')) { haptic(); dates.forEach(d => PD.sel.add(d)); draw(); return; }
+    if (e.target.closest('#pdNone')) { haptic(); PD.sel.clear(); draw(); return; }
+    if (e.target.closest('#pdBack')) { openPlan(PL.tab); return; }
+    const go = e.target.closest('#pdGo'); if (!go || go.disabled) return;
+    haptic(); go.disabled = true; go.textContent = 'Planning…';
+    setTimeout(() => safe(() => {
+      const ds = dates.filter(d => PD.sel.has(d)), r = PD.how === 'copy' ? planDaysCopy(PD.src, ds) : planDaysMix(ds);
+      if (!r.n) { openPlan(PL.tab); toast('Nothing to plan on those days'); return; }
+      openPlan(planTabOf(r.first)); renderPlanBtn();
+      const of = (k => k === 0 ? 'today’s plan' : k === 1 ? 'tomorrow’s plan' : `${DAY_NAME(PD.src)}’s plan`)(daysBetween(todayIso(), PD.src));
+      toast(PD.how === 'copy' ? `Copied ${of} to ${r.n} ${r.n === 1 ? 'day' : 'days'}` : `Planned ${r.n} ${r.n === 1 ? 'day' : 'days'}`,
+        { label: 'Undo', fn: () => planDaysUndo(r.before, was) });
+    }), 30);
+  };
+}
+const planSnap = ds => Object.fromEntries(ds.map(d => [d, planStore().plans?.[d] ? JSON.parse(JSON.stringify(planStore().plans[d])) : null]));
+function planDaysUndo(before, tab) {   // back to the day you were on, so the panel doesn't build a new plan for a day that had none
+  const st = planStore(); st.plans ||= {};
+  Object.entries(before).forEach(([d, p]) => { if (p) st.plans[d] = { ...p, at: Date.now(), u: true }; else delete st.plans[d]; });
+  planSave(st); renderPlanBtn(); if (SH.open && $('sheetTitle').textContent === 'Plan my day') { PL.tab = tab; renderPlan(); }
+}
+/* a fresh plan for each day, in order. Each one goes into the recent list, so the next day leans away from the same foods. */
+function planDaysMix(ds) {
+  const before = planSnap(ds); let n = 0, first = null;
+  ds.forEach(d => { const ctx = planCtx(d); if (ctx.closed) return; makePlan(ctx, planStore().plans?.[d]?.sig); n++; first ||= d; });
+  return { n, first, before };
+}
+/* the same meals on each day (only the meals still ahead today), locked; meals left for later stay left for later */
+function planDaysCopy(src, ds) {
+  const sp = planStore().plans?.[src]; if (!sp?.items?.length) return { n: 0 };
+  const before = planSnap(ds); let n = 0, first = null;
+  ds.filter(d => d !== src).forEach(d => {
+    const ctx = planCtx(d); if (ctx.closed) return;
+    const items = sp.items.filter(x => ctx.avail.includes(x.slot)).map(x => ({ ...JSON.parse(JSON.stringify(x)), lock: true }));
+    const later = (sp.later || []).filter(s => ctx.avail.includes(s) && !items.some(x => x.slot === s));
+    if (!items.length) return;
+    const st = planStore(); st.plans ||= {};
+    st.plans[d] = { items, sig: 'copy:' + src, at: Date.now(), tk: planTk(ctx.T), u: true };
+    if (later.length) st.plans[d].later = later;
+    if (ctx.light) st.plans[d].light = true;
+    planSave(st); n++; first ||= d;
+  });
+  return { n, first, before };
+}
 /* v74: choose what goes in a meal: your saved meals, your usual foods, home ideas, or any food through search.
    The choice is locked in, and the meals that aren't locked are re-planned around it. */
 /* v112 (Kan, 9 Nov: "I'd like to be able to remove or edit items suggested to me ... in plan my day"): every planned food has an ×,
@@ -6721,7 +6841,7 @@ function renderPlan() {
   const later = (p?.later || []).filter(s => ctx.avail.includes(s));
   const items = (p?.items || []).map((x, i) => ({ ...x, i })).filter(x => ctx.avail.includes(x.slot));
   const tot = items.reduce((a, x) => { const v = planVal(x); return { kcal: a.kcal + v.kcal, pro: a.pro + v.pro }; }, { ...ctx.base });
-  const tabs = `<div class="seg2 pl-tabs" id="plTabs" role="group" aria-label="Which day"><button type="button" data-pt="today" aria-pressed="${PL.tab === 'today'}">Today</button><button type="button" data-pt="tomorrow" aria-pressed="${PL.tab === 'tomorrow'}">Tomorrow</button></div>`
+  const tabs = planStripHtml('plTabs', '', x => x === d) + planWeekHtml(d)   // v155: 7 days (was Today / Tomorrow)
     + (offOn() ? (k => `<div class="pl-day" id="plDay"><div class="seg2 st" id="plKind" role="group" aria-label="Work day or off day"><button type="button" data-pdk="work" aria-pressed="${k === 'work'}">Work day</button><button type="button" data-pdk="off" aria-pressed="${k === 'off'}">Off day</button></div><p class="hint" id="plDayT">${esc(dayTimesTxt(d))}</p></div>`)(dayKind(d)) : '');   // v102
   if (ctx.closed) {
     box.innerHTML = tabs + `<p class="hint" id="plClosed">It's after ${esc(hourText(dayTimes(d).last))}, your latest meal time, so today's plan is done. Tomorrow's plan is ready when you are.</p>` + planPastHtml(d, p);
@@ -6782,7 +6902,8 @@ function renderPlan() {
   }).join('');
   box.innerHTML = tabs + sum + tgt + note + groups
     + (ctx.open.some(s => !later.includes(s)) && !(ctx.isToday && ctx.base.kcal >= T.calHi) ? `<button class="btn ghost" id="plShuffle">Shuffle${anyLock ? ' the unlocked meals' : ': another plan'}</button>` : '')
-    + `<p class="hint" id="plHint">${ctx.isToday ? '' : 'Tomorrow this plan opens on Today, so you can log each meal as you eat it. '}Tap a food to change it, or its × to take it out. A meal you change is locked, so Shuffle leaves it alone.</p>`;   // v112
+    + (items.length ? `<button type="button" class="linkbtn pl-copy" id="plCopy">Copy ${ctx.isToday ? 'today’s' : daysBetween(todayIso(), d) === 1 ? 'tomorrow’s' : 'this'} plan to other days</button>` : '')   // v155
+    + `<p class="hint" id="plHint">${ctx.isToday ? '' : daysBetween(todayIso(), d) === 1 ? 'Tomorrow this plan opens on Today, so you can log each meal as you eat it. ' : `On ${DAY_NAME(d)} this plan opens on Today, so you can log each meal as you eat it. `}Tap a food to change it, or its × to take it out. A meal you change is locked, so Shuffle leaves it alone.</p>`;   // v112
   planHdFit();
 }
 function logPlanSlot(s) {
@@ -7295,6 +7416,7 @@ $('adjNo').onclick = () => adjClose(false);
    set the app up don't get it). Always available in You → Help. Last seen version: localStorage cutlog.seenV (per device).
    Every release adds an entry at the top, in plain words for everyone who uses Cut Log. */
 const CHANGELOG = [
+  { v: 155, d: '2026-12-19', items: ['Plan my day now plans up to a week ahead. Tap any of the next 7 days at the top to plan or change it; each day shows what its plan comes to.', 'Tap Plan days to plan several days at once: Mix it up builds a different plan for each day, and Copy a day puts the same meals on the days you pick (handy for meal prep). Once 2 or more days are planned, you see their average next to your targets.'] },
   { v: 154, d: '2026-12-18', items: ['Search packaged foods online works again, and now searches by brand. Open Food Facts started blocking the old search, so Cut Log uses their newer one. Type the food, and put the brand in the new Brand box (Classico, Kirkland…) to see only that brand\'s products. Typing the brand first in the search box works too, like "Classico tomato basil", and brand chips over the results narrow it to one brand.'] },
   { v: 153, d: '2026-12-16', items: ['Trends: each weight number now says what it covers. The rate shows its window on every tab, Vs 7 days ago and Change say they compare weekly averages, and the goal date says it uses your 14-day pace.', 'The 7-day tab\'s advice under the rate now reads your last 30 days, so a few days of water weight no longer tell you to cut calories.', 'Today: "Up to" in This week now shows how it adds up (today\'s top plus your share of what you banked), and a pay-back names the date it\'s for.', 'The weekly check-in no longer repeats Your real burn\'s target button right above it.'] },
   { v: 152, d: '2026-12-16', items: ['Body fat card: a waist-only reading now has an Add your neck button that opens the neck box on Today for you, so the Navy method takes one tap to find. The card\'s text, chart and notes have proper space between them, and before the first reading it shows the tiles it will fill in.'] },

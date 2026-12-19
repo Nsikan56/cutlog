@@ -1292,6 +1292,29 @@ details.shut>:not(summary){opacity:0;transform:translateY(-4px);transition:opaci
 .pl-hc b{font-weight:700}
 .pl-hc b.pcf-p{color:var(--protein)}.pl-hc b.pcf-c{color:var(--carb)}
 @media (prefers-reduced-motion:reduce){.pl-rw .fill{transition:none}}
+/* v155: Plan my day for the next 7 days (a row of day cells), the day's name with Plan days, the week's average, and the Plan days panel */
+.pl-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.pl-strip button{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:0;padding:6px 0 5px;border-radius:11px;background:var(--raised);border:1px solid var(--line);color:var(--ink);-webkit-tap-highlight-color:transparent}
+.pl-strip i{font-style:normal;font-size:11px;font-weight:700;color:var(--muted);line-height:1.2;white-space:nowrap}
+.pl-strip b{font-family:var(--display);font-size:19px;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
+.pl-strip em{font-style:normal;font-size:10.5px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:-.02em;line-height:1.25}
+.pl-strip .ok em{color:var(--protein)}
+.pl-strip button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.pl-strip button[aria-pressed="true"] i,.pl-strip button[aria-pressed="true"] em{color:var(--on-accent);opacity:.9}
+.pl-strip button:disabled{opacity:.35;cursor:default}
+.pl-strip button:not(:disabled):active{transform:scale(.94)}
+.pl-dh{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;margin-top:-2px}
+.pl-dn{min-width:0;font-family:var(--display);font-size:20px;font-weight:800;letter-spacing:.01em}
+.pl-dn small{font-family:var(--body);font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0;margin-left:4px}
+.pl-dh .pl-btn{flex:none}
+.pl-wk{margin-top:-6px}
+.pl-wk b{color:var(--ink);font-weight:700}
+.pl-wok{color:var(--protein);font-weight:700;white-space:nowrap}
+.pl-copy{align-self:flex-start;margin-top:-4px}
+#pdWrap{display:flex;flex-direction:column;gap:12px}
+#pdWrap>*{flex-shrink:0}
+.pd-quick{display:flex;gap:18px;margin-top:-6px}
+@media (max-width:359px){.pl-strip{gap:3px}.pl-strip b{font-size:17px}.pl-strip em{font-size:9.5px}.pl-strip i{font-size:10px}}
 @media (min-width:980px){
   .dt-ask{flex-direction:row;align-items:center;gap:16px} .dt-ask-t{flex:1} .dt-ask-b{flex:none} .dt-ask-b .btn{flex:none;min-width:112px}   /* v131: the question on one line on a laptop */
   #scroller{padding:28px 32px 48px calc(var(--side) + 32px)}
